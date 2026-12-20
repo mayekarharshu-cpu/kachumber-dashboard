@@ -3,14 +3,19 @@ import { Pool } from "pg";
 declare global {
   // eslint-disable-next-line no-var
   var __kachumberPool: Pool | undefined;
+  // eslint-disable-next-line no-var
+  var __kachumberSchema: Promise<void> | undefined;
 }
 
 function getPool() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured");
   if (!global.__kachumberPool) {
+    const url = process.env.DATABASE_URL;
+    // Neon needs SSL; a local Postgres for development usually has none.
+    const local = /sslmode=disable/.test(url) || /@(localhost|127\.0\.0\.1)[:/]/.test(url);
     global.__kachumberPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: { rejectUnauthorized: false },
+      connectionString: url,
+      ssl: local ? false : { rejectUnauthorized: false },
       max: 3,
       idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 10000
@@ -19,29 +24,279 @@ function getPool() {
   return global.__kachumberPool;
 }
 
+type Runner = <T extends import("pg").QueryResultRow = any>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+let runner: Runner | null = null;
+
+/** Tests can swap in another Postgres-compatible runner (e.g. PGlite). */
+export function setQueryRunner(r: Runner | null) {
+  runner = r;
+  global.__kachumberSchema = undefined;
+}
+
 export async function query<T extends import("pg").QueryResultRow = any>(sql: string, params: unknown[] = []) {
+  if (runner) return runner<T>(sql, params);
   return getPool().query<T>(sql, params);
 }
 
+// Each statement runs separately so this also works with drivers that reject
+// multi-statement strings when parameters are used.
+export const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS shopify_tokens (
+    shop_domain TEXT PRIMARY KEY,
+    access_token TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS shopify_orders (
+    shopify_order_id TEXT PRIMARY KEY,
+    order_name TEXT NOT NULL,
+    created_at TIMESTAMPTZ,
+    financial_status TEXT,
+    fulfillment_status TEXT,
+    total_amount NUMERIC(12,2),
+    currency_code TEXT,
+    payment_gateways JSONB NOT NULL DEFAULT '[]'::jsonb,
+    tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+    synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS order_number TEXT`,
+  `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS total_price NUMERIC(12,2)`,
+  `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS total_refunded NUMERIC(12,2)`,
+  `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ`,
+  `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
+  `UPDATE shopify_orders SET order_number = regexp_replace(shopify_order_id, '^.*/', '') WHERE order_number IS NULL`,
+  `CREATE INDEX IF NOT EXISTS shopify_orders_number_idx ON shopify_orders (order_number)`,
+
+  `CREATE TABLE IF NOT EXISTS unitee_tokens (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    id_token TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS unitee_orders (
+    order_id TEXT PRIMARY KEY,
+    parent_order_id TEXT,
+    store_order_name TEXT,
+    order_date TIMESTAMPTZ,
+    payment_method TEXT,
+    status TEXT,
+    tracking_status TEXT,
+    stage TEXT NOT NULL,
+    awb TEXT,
+    courier TEXT,
+    shipped_at TIMESTAMPTZ,
+    last_status_at TIMESTAMPTZ,
+    last_scan_status TEXT,
+    last_scan_location TEXT,
+    sub_total NUMERIC(12,2),
+    total NUMERIC(12,2),
+    unitee_total_price NUMERIC(12,2),
+    unitee_shipping NUMERIC(12,2),
+    items JSONB NOT NULL DEFAULT '[]'::jsonb,
+    units INTEGER NOT NULL DEFAULT 0,
+    pickup_pending_reason TEXT,
+    shipping_failed_reason TEXT,
+    shipping_attempts INTEGER,
+    unitee_delayed BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS parent_order_id TEXT`,
+  `CREATE INDEX IF NOT EXISTS unitee_orders_stage_idx ON unitee_orders (stage)`,
+  `CREATE INDEX IF NOT EXISTS unitee_orders_date_idx ON unitee_orders (order_date)`,
+  `CREATE INDEX IF NOT EXISTS unitee_orders_parent_idx ON unitee_orders (parent_order_id)`,
+  `CREATE TABLE IF NOT EXISTS unitee_tickets (
+    ticket_id TEXT PRIMARY KEY,
+    order_ref TEXT,
+    category TEXT,
+    status TEXT,
+    expected_resolution TEXT,
+    priority TEXT,
+    summary TEXT,
+    affected_skus JSONB NOT NULL DEFAULT '[]'::jsonb,
+    has_admin_reply BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ,
+    resolved_at TIMESTAMPTZ,
+    synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS unitee_wallet_lines (
+    txn_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    order_id TEXT,
+    amount_signed NUMERIC(12,2) NOT NULL,
+    occurred_at TIMESTAMPTZ,
+    raw_type TEXT,
+    PRIMARY KEY (txn_id, line_no)
+  )`,
+  `CREATE INDEX IF NOT EXISTS unitee_wallet_order_idx ON unitee_wallet_lines (order_id)`,
+  `CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS sync_log (
+    id BIGSERIAL PRIMARY KEY,
+    source TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ok BOOLEAN NOT NULL,
+    detail JSONB NOT NULL DEFAULT '{}'::jsonb
+  )`
+];
+
+// Bump when the views below change; they are then dropped and recreated once.
+export const VIEW_VERSION = 2;
+export const VIEW_STATEMENTS = [
+  // One row per order across both systems, with stage, delay and profit.
+  // Profit rules (documented in README_UNITEE_SYNC.md):
+  //   revenue counts once money is actually in: delivered orders, or prepaid
+  //   orders that were not cancelled; COD orders that came back (RTO) earn 0.
+  //   cost = what Unitee took from the wallet for the order (falls back to the
+  //   order's UniteeTotalPrice until the wallet history has been synced),
+  //   plus RTO / return fees, minus credit notes.
+  `CREATE OR REPLACE VIEW order_overview AS
+  WITH wallet AS (
+    SELECT order_id,
+      SUM(CASE WHEN kind IN ('order_charge','exchange_charge') THEN -amount_signed ELSE 0 END) AS fulfilment_cost,
+      SUM(CASE WHEN kind IN ('rto_fee','return_fee') THEN -amount_signed ELSE 0 END) AS return_cost,
+      SUM(CASE WHEN kind = 'credit_note' THEN amount_signed ELSE 0 END) AS credits,
+      BOOL_OR(kind IN ('order_charge','exchange_charge')) AS has_charge
+    FROM unitee_wallet_lines WHERE order_id IS NOT NULL GROUP BY order_id
+  ), joined AS (
+    SELECT
+      COALESCE(u.order_id, s.order_number) AS order_id,
+      u.parent_order_id,
+      -- Exchange / replacement shipments: no new revenue, and their wallet
+      -- costs are already booked on the original order.
+      u.parent_order_id IS NOT NULL AS is_exchange,
+      COALESCE(s.order_name, u.store_order_name, sp.order_name || ' (exchange)', u.order_id) AS order_name,
+      COALESCE(s.created_at, u.order_date) AS order_date,
+      COALESCE(u.payment_method,
+        CASE WHEN s.payment_gateways::text ILIKE '%cash on delivery%' OR s.payment_gateways::text ILIKE '%cod%' THEN 'COD'
+             WHEN s.shopify_order_id IS NOT NULL THEN 'PREPAID' END) AS payment_method,
+      CASE
+        WHEN s.cancelled_at IS NOT NULL THEN 'cancelled'
+        WHEN u.order_id IS NOT NULL THEN u.stage
+        ELSE 'not_in_unitee'
+      END AS stage,
+      u.order_id IS NOT NULL AS in_unitee,
+      s.shopify_order_id IS NOT NULL AS in_shopify,
+      u.tracking_status, u.awb, u.courier, u.shipped_at, u.last_status_at,
+      u.last_scan_status, u.last_scan_location, u.units, u.items,
+      u.pickup_pending_reason, u.shipping_failed_reason, COALESCE(u.unitee_delayed, FALSE) AS unitee_delayed,
+      s.financial_status, s.fulfillment_status,
+      CASE WHEN u.parent_order_id IS NOT NULL THEN 0 ELSE COALESCE(s.total_price, s.total_amount, u.total, u.sub_total, 0) END AS gross,
+      COALESCE(s.total_refunded, 0) AS refunded,
+      CASE WHEN w.has_charge THEN w.fulfilment_cost
+           WHEN u.parent_order_id IS NOT NULL THEN 0
+           ELSE COALESCE(u.unitee_total_price, 0) END AS fulfilment_cost,
+      COALESCE(w.return_cost, 0) AS return_cost,
+      COALESCE(w.credits, 0) AS credits,
+      COALESCE(w.has_charge, FALSE) AS cost_from_wallet
+    FROM unitee_orders u
+    FULL OUTER JOIN shopify_orders s ON s.order_number = u.order_id
+    LEFT JOIN shopify_orders sp ON sp.order_number = u.parent_order_id
+    LEFT JOIN wallet w ON w.order_id = COALESCE(u.order_id, s.order_number) AND u.parent_order_id IS NULL
+  )
+  , flagged AS (
+  SELECT j.*,
+    CASE
+      WHEN j.stage = 'cancelled' THEN 0
+      WHEN j.stage IN ('rto','returned') AND j.payment_method = 'COD' THEN 0
+      WHEN j.stage = 'delivered' OR j.payment_method = 'PREPAID' THEN GREATEST(j.gross - j.refunded, 0)
+      ELSE 0
+    END AS revenue,
+    CASE WHEN j.payment_method = 'COD' AND j.stage IN ('pending','in_transit','ndr') THEN j.gross ELSE 0 END AS cod_pending,
+    j.stage IN ('delivered','rto','returned','cancelled') AS settled,
+    CASE
+      WHEN j.stage IN ('pending','in_transit','ndr') AND j.unitee_delayed THEN TRUE
+      WHEN j.stage = 'pending' AND j.order_date < NOW() - INTERVAL '3 days' THEN TRUE
+      WHEN j.stage = 'in_transit' AND COALESCE(j.shipped_at, j.order_date) < NOW() - INTERVAL '8 days' THEN TRUE
+      WHEN j.stage = 'not_in_unitee' AND j.fulfillment_status IS DISTINCT FROM 'FULFILLED' AND j.order_date < NOW() - INTERVAL '2 days' THEN TRUE
+      ELSE FALSE
+    END AS delayed
+  FROM joined j
+  )
+  SELECT f.*,
+    CASE WHEN f.delayed THEN COALESCE(f.pickup_pending_reason, f.shipping_failed_reason,
+      CASE
+        WHEN f.stage = 'not_in_unitee' THEN 'Not confirmed in Unitee'
+        WHEN f.stage = 'pending' THEN 'Not shipped yet'
+        WHEN f.stage = 'in_transit' THEN 'In transit for over 8 days'
+        ELSE 'Flagged as delayed by Unitee'
+      END) END AS delay_reason
+  FROM flagged f`,
+  `CREATE OR REPLACE VIEW order_profit AS
+  SELECT o.*,
+    o.revenue - o.fulfilment_cost - o.return_cost + o.credits AS profit
+  FROM order_overview o`
+];
+
 export async function ensureSchema() {
-  await query(`
-    CREATE TABLE IF NOT EXISTS shopify_tokens (
-      shop_domain TEXT PRIMARY KEY,
-      access_token TEXT NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS shopify_orders (
-      shopify_order_id TEXT PRIMARY KEY,
-      order_name TEXT NOT NULL,
-      created_at TIMESTAMPTZ,
-      financial_status TEXT,
-      fulfillment_status TEXT,
-      total_amount NUMERIC(12,2),
-      currency_code TEXT,
-      payment_gateways JSONB NOT NULL DEFAULT '[]'::jsonb,
-      tags JSONB NOT NULL DEFAULT '[]'::jsonb,
-      synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-  `);
+  if (!global.__kachumberSchema) {
+    global.__kachumberSchema = (async () => {
+      for (const sql of SCHEMA_STATEMENTS) await query(sql);
+      const v = await query<{ value: number }>("SELECT value FROM sync_state WHERE key = 'view_version'");
+      const current = Number(v.rows[0]?.value ?? 0);
+      const exists = await query<{ n: number }>("SELECT COUNT(*)::int AS n FROM pg_views WHERE viewname = 'order_profit'");
+      if (current !== VIEW_VERSION || !exists.rows[0]?.n) {
+        await query("DROP VIEW IF EXISTS order_profit");
+        await query("DROP VIEW IF EXISTS order_overview");
+        for (const sql of VIEW_STATEMENTS) await query(sql);
+        await query(`INSERT INTO sync_state (key, value) VALUES ('view_version', $1::jsonb)
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [JSON.stringify(VIEW_VERSION)]);
+      }
+    })().catch((e) => { global.__kachumberSchema = undefined; throw e; });
+  }
+  return global.__kachumberSchema;
+}
+
+/** Insert or update many rows in one statement using jsonb_to_recordset. */
+export async function upsertMany(
+  table: string,
+  columns: Record<string, string>, // column -> Postgres type
+  key: string[],
+  rows: Record<string, unknown>[],
+  extraUpdate = ""
+) {
+  if (!rows.length) return 0;
+  const cols = Object.keys(columns);
+  const recordDef = cols.map((c) => `${c} ${columns[c]}`).join(", ");
+  const updates = cols.filter((c) => !key.includes(c)).map((c) => `${c} = EXCLUDED.${c}`);
+  if (extraUpdate) updates.push(extraUpdate);
+  const payload = rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null])));
+  await query(
+    `INSERT INTO ${table} (${cols.join(", ")})
+     SELECT ${cols.join(", ")} FROM jsonb_to_recordset($1::jsonb) AS x(${recordDef})
+     ON CONFLICT (${key.join(", ")}) DO UPDATE SET ${updates.join(", ")}`,
+    [JSON.stringify(payload)]
+  );
+  return rows.length;
+}
+
+export async function getState<T>(key: string): Promise<T | null> {
+  const r = await query<{ value: T }>("SELECT value FROM sync_state WHERE key = $1", [key]);
+  return r.rows[0]?.value ?? null;
+}
+
+export async function setState(key: string, value: unknown) {
+  await query(
+    `INSERT INTO sync_state (key, value, updated_at) VALUES ($1, $2::jsonb, NOW())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+    [key, JSON.stringify(value)]
+  );
+}
+
+export async function logSync(source: string, startedAt: Date, ok: boolean, detail: unknown) {
+  await query(
+    "INSERT INTO sync_log (source, started_at, ok, detail) VALUES ($1, $2, $3, $4::jsonb)",
+    [source, startedAt.toISOString(), ok, JSON.stringify(detail ?? {})]
+  );
+  await query("DELETE FROM sync_log WHERE id IN (SELECT id FROM sync_log ORDER BY id DESC OFFSET 500)");
 }
