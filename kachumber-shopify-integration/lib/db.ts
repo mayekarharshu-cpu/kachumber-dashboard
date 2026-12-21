@@ -106,6 +106,8 @@ export const SCHEMA_STATEMENTS = [
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS parent_order_id TEXT`,
+  // Set by the live sync: is this order on Unitee's own "pending" tab right now?
+  `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS in_pending_tab BOOLEAN`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_stage_idx ON unitee_orders (stage)`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_date_idx ON unitee_orders (order_date)`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_parent_idx ON unitee_orders (parent_order_id)`,
@@ -151,7 +153,7 @@ export const SCHEMA_STATEMENTS = [
 ];
 
 // Bump when the views below change; they are then dropped and recreated once.
-export const VIEW_VERSION = 2;
+export const VIEW_VERSION = 3;
 export const VIEW_STATEMENTS = [
   // One row per order across both systems, with stage, delay and profit.
   // Profit rules (documented in README_UNITEE_SYNC.md):
@@ -182,6 +184,8 @@ export const VIEW_STATEMENTS = [
              WHEN s.shopify_order_id IS NOT NULL THEN 'PREPAID' END) AS payment_method,
       CASE
         WHEN s.cancelled_at IS NOT NULL THEN 'cancelled'
+        -- No courier scan and not on Unitee's own pending list: Unitee treats it as dead.
+        WHEN u.stage = 'pending' AND COALESCE(u.tracking_status, '') = '' AND u.in_pending_tab IS FALSE THEN 'unknown'
         WHEN u.order_id IS NOT NULL THEN u.stage
         ELSE 'not_in_unitee'
       END AS stage,
@@ -215,6 +219,7 @@ export const VIEW_STATEMENTS = [
     CASE WHEN j.payment_method = 'COD' AND j.stage IN ('pending','in_transit','ndr') THEN j.gross ELSE 0 END AS cod_pending,
     j.stage IN ('delivered','rto','returned','cancelled') AS settled,
     CASE
+      WHEN j.stage = 'lost' THEN TRUE
       WHEN j.stage IN ('pending','in_transit','ndr') AND j.unitee_delayed THEN TRUE
       WHEN j.stage = 'pending' AND j.order_date < NOW() - INTERVAL '3 days' THEN TRUE
       WHEN j.stage = 'in_transit' AND COALESCE(j.shipped_at, j.order_date) < NOW() - INTERVAL '8 days' THEN TRUE
@@ -224,8 +229,10 @@ export const VIEW_STATEMENTS = [
   FROM joined j
   )
   SELECT f.*,
-    CASE WHEN f.delayed THEN COALESCE(f.pickup_pending_reason, f.shipping_failed_reason,
+    CASE WHEN f.stage = 'lost' THEN 'Lost by courier'
+         WHEN f.delayed THEN COALESCE(f.pickup_pending_reason, f.shipping_failed_reason,
       CASE
+        WHEN f.stage = 'lost' THEN 'Lost by courier'
         WHEN f.stage = 'not_in_unitee' THEN 'Not confirmed in Unitee'
         WHEN f.stage = 'pending' THEN 'Not shipped yet'
         WHEN f.stage = 'in_transit' THEN 'In transit for over 8 days'

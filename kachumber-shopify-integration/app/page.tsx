@@ -17,6 +17,8 @@ const STAGES: Record<string, { label: string; tone: string }> = {
   pending: { label: "Not shipped", tone: "neutral" },
   in_transit: { label: "In transit", tone: "info" },
   ndr: { label: "NDR", tone: "serious" },
+  lost: { label: "Lost", tone: "critical" },
+  unknown: { label: "No status", tone: "neutral" },
   delivered: { label: "Delivered", tone: "good" },
   rto: { label: "RTO", tone: "critical" },
   returned: { label: "Returned", tone: "serious" },
@@ -24,7 +26,7 @@ const STAGES: Record<string, { label: string; tone: string }> = {
 };
 
 type Kpi = {
-  orders: number; not_in_unitee: number; pending: number; in_transit: number; ndr: number; delivered: number;
+  orders: number; not_in_unitee: number; pending: number; in_transit: number; ndr: number; lost: number; unknown: number; delivered: number;
   rto: number; returned: number; cancelled: number; delayed: number; settled: number; est_cost: number;
   revenue: string | null; cost: string | null; profit: string | null; cod_pending: string | null;
 };
@@ -79,6 +81,8 @@ export default async function Home({ searchParams }: { searchParams?: { range?: 
           COUNT(*) FILTER (WHERE stage = 'pending')::int AS pending,
           COUNT(*) FILTER (WHERE stage = 'in_transit')::int AS in_transit,
           COUNT(*) FILTER (WHERE stage = 'ndr')::int AS ndr,
+          COUNT(*) FILTER (WHERE stage = 'lost')::int AS lost,
+          COUNT(*) FILTER (WHERE stage = 'unknown')::int AS unknown,
           COUNT(*) FILTER (WHERE stage = 'delivered')::int AS delivered,
           COUNT(*) FILTER (WHERE stage = 'rto')::int AS rto,
           COUNT(*) FILTER (WHERE stage = 'returned')::int AS returned,
@@ -120,7 +124,7 @@ export default async function Home({ searchParams }: { searchParams?: { range?: 
   } catch (e) { dbError = e instanceof Error ? e.message : "Database error"; }
 
   const unfulfilled = n(kpi?.pending) + n(kpi?.not_in_unitee);
-  const shipped = n(kpi?.in_transit) + n(kpi?.ndr) + n(kpi?.delivered) + n(kpi?.rto) + n(kpi?.returned);
+  const shipped = n(kpi?.in_transit) + n(kpi?.ndr) + n(kpi?.lost) + n(kpi?.delivered) + n(kpi?.rto) + n(kpi?.returned);
   const closedShipments = n(kpi?.delivered) + n(kpi?.rto) + n(kpi?.returned);
   const margin = n(kpi?.revenue) > 0 ? `${Math.round((n(kpi?.profit) / n(kpi?.revenue)) * 100)}% margin` : "";
 
@@ -151,9 +155,9 @@ export default async function Home({ searchParams }: { searchParams?: { range?: 
     <section className="section">
       <h2>Fulfilment · {range.label}</h2>
       <div className="grid grid4">
-        <article className="card"><div className="label">Orders</div><div className="value">{n(kpi?.orders)}</div><div className="sub">Shopify + Unitee</div></article>
+        <article className="card"><div className="label">Orders</div><div className="value">{n(kpi?.orders)}</div><div className="sub">Shopify + Unitee{n(kpi?.unknown) ? ` · ${n(kpi?.unknown)} with no status` : ""}</div></article>
         <article className="card"><div className="label">Unfulfilled</div><div className="value">{unfulfilled}</div><div className="sub">{n(kpi?.pending)} not shipped · {n(kpi?.not_in_unitee)} not in Unitee</div></article>
-        <article className="card"><div className="label">Fulfilled (shipped)</div><div className="value">{shipped}</div><div className="sub">{n(kpi?.in_transit)} in transit · {n(kpi?.ndr)} NDR</div></article>
+        <article className="card"><div className="label">Fulfilled (shipped)</div><div className="value">{shipped}</div><div className="sub">{n(kpi?.in_transit)} in transit · {n(kpi?.ndr)} NDR{n(kpi?.lost) ? ` · ${n(kpi?.lost)} lost` : ""}</div></article>
         <article className="card"><div className="label">Delivered</div><div className="value">{n(kpi?.delivered)}</div><div className="sub">{pct(n(kpi?.delivered), closedShipments)} of closed shipments</div></article>
         <article className="card"><div className="label">RTO + returns</div><div className="value">{n(kpi?.rto) + n(kpi?.returned)}</div><div className="sub">RTO rate {pct(n(kpi?.rto), closedShipments)}</div></article>
         <article className="card"><div className="label">Delayed</div><div className="value">{n(kpi?.delayed)}</div><div className="sub">see list below</div></article>

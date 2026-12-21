@@ -136,6 +136,9 @@ export async function syncUniteeActive(deadline: Deadline) {
     const r = await fetchTab(tab, deadline);
     counts[tab] = r.ids.length;
     if (!r.complete) return { counts, complete: false };
+    if (tab === "pending") {
+      await query("UPDATE unitee_orders SET in_pending_tab = (order_id = ANY($1::text[]))", [r.ids]);
+    }
   }
   const delayed = await fetchTab("delayed", deadline);
   counts.delayed = delayed.ids.length;
