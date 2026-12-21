@@ -111,3 +111,16 @@ dashboard totals leave out, so all-time delivered/RTO counts are higher than Uni
 - `app/api/sync`, `app/api/cron/sync` — manual and scheduled sync
 - `../.github/workflows/sync.yml` — 30-minute timer (repo root)
 - `app/page.tsx` — the dashboard
+
+## Dashboard pages
+
+| Page | What it shows | Search and filters |
+| --- | --- | --- |
+| Overview `/` | Headline numbers, order status ring, fulfilment, pending actions | Date range. Every status row and action opens the matching filtered Orders list. |
+| Orders `/orders` | Every order with its Unitee stage, cost and profit | Order number, AWB or Unitee ID; stage (incl. delayed, unfulfilled, shipped); COD/prepaid; date; sort (incl. lowest profit) |
+| Operations `/operations` | Delayed, NDR and lost orders, oldest first | Search (incl. courier hub); problem type; payment; date; click a "Why" reason to filter by it |
+| Tickets `/tickets` | Unitee tickets (open by default) and a per-category summary | Ticket ID, order number or text; status; category; date |
+| Finance `/finance` | Profit cards, COD vs prepaid profit, Unitee wallet entries | Date range; wallet entry type; search entry text or order |
+| Sync status `/sync` | Last run of each sync step, recent errors, how syncing works | — |
+
+Lists show 50 rows per page. Filters live in the address bar, so a filtered view can be bookmarked or shared with someone who is logged in.

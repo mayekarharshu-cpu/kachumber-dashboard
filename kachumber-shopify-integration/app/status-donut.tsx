@@ -2,7 +2,7 @@
 // don't overlap. The legend beside it carries every name, count and share, so
 // the ring is read at a glance and the figures are read from the list.
 
-export type StatusPart = { key: string; label: string; count: number; tone: string };
+export type StatusPart = { key: string; label: string; count: number; tone: string; href?: string };
 
 const R = 80;           // ring radius
 const STROKE = 22;      // ring thickness
@@ -49,12 +49,15 @@ export default function StatusDonut({ parts, total }: { parts: StatusPart[]; tot
       </div>
     </div>
     <ul className="legend">
-      {parts.map((p) => <li key={p.key} className={p.count ? "" : "zero"}>
-        <span className={`dot tone-${p.tone}`} aria-hidden="true" />
-        <span className="legendName">{p.label}</span>
-        <span className="legendCount">{p.count.toLocaleString("en-IN")}</span>
-        <span className="legendShare">{p.count ? share(p.count) : "—"}</span>
-      </li>)}
+      {parts.map((p) => {
+        const inner = <>
+          <span className={`dot tone-${p.tone}`} aria-hidden="true" />
+          <span className="legendName">{p.label}</span>
+          <span className="legendCount">{p.count.toLocaleString("en-IN")}</span>
+          <span className="legendShare">{p.count ? share(p.count) : "—"}</span>
+        </>;
+        return <li key={p.key} className={p.count ? "" : "zero"}>{p.href && p.count ? <a href={p.href}>{inner}</a> : <span className="legendRow">{inner}</span>}</li>;
+      })}
     </ul>
   </div>;
 }
