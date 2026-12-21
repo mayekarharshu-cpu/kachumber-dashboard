@@ -123,6 +123,10 @@ export default async function Home({ searchParams }: { searchParams?: { range?: 
     adjustmentTotal = adjustments.reduce((sum, x) => sum + n(x.amount_signed), 0);
   } catch (e) { dbError = e instanceof Error ? e.message : "Database error"; }
 
+  const lastSyncAt = syncs.reduce<string | null>((latest, s) => {
+    const at = s.finished_at ? new Date(s.finished_at).toISOString() : null;
+    return at && (!latest || at > latest) ? at : latest;
+  }, null);
   const unfulfilled = n(kpi?.pending) + n(kpi?.not_in_unitee);
   const shipped = n(kpi?.in_transit) + n(kpi?.ndr) + n(kpi?.lost) + n(kpi?.delivered) + n(kpi?.rto) + n(kpi?.returned);
   const closedShipments = n(kpi?.delivered) + n(kpi?.rto) + n(kpi?.returned);
@@ -136,7 +140,7 @@ export default async function Home({ searchParams }: { searchParams?: { range?: 
       <nav className="ranges" aria-label="Date range">
         {Object.entries(RANGES).map(([key, r]) => <a key={key} href={`?range=${key}`} aria-current={key === rangeKey ? "page" : undefined}>{r.label}</a>)}
       </nav>
-      <SyncButton />
+      <SyncButton lastSyncAt={lastSyncAt} />
     </div>
     {dbError && <div className="notice">Database error: {dbError}</div>}
 

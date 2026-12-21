@@ -42,9 +42,22 @@ is worth doing.
 
 ### Automatic sync
 
-`vercel.json` runs `/api/cron/sync` once a day (03:00 IST), which is the most the
-Vercel Hobby plan allows. On Vercel Pro, change the schedule to `"0 * * * *"` for hourly.
-The **Sync** button works any time.
+The dashboard stays at most ~30 minutes behind Unitee:
+
+- **Every 30 minutes**: the GitHub Actions workflow `.github/workflows/sync.yml` calls
+  `/api/cron/sync`. It needs one repository secret: GitHub → Settings → Secrets and
+  variables → Actions → New repository secret → `CRON_SECRET`, with the same value as in
+  Vercel. Until it is set, the workflow does nothing. If a sync fails, GitHub emails the
+  repo owner. GitHub pauses scheduled workflows in a public repo after 60 days with no
+  commits; re-enable it under Actions → Dashboard sync if that happens.
+- **When the dashboard is opened**: if the last sync is over 10 minutes old, it syncs by itself.
+- **Daily backup**: `vercel.json` also runs it at 03:00 IST (the Vercel Hobby limit).
+- The **Sync** button works any time.
+
+To stay light on Unitee, a normal sync reads only live orders (not shipped, in transit,
+NDR, delayed), tickets and new wallet entries: about 10 requests. The full re-read of
+every order runs once a day (spread over a few syncs). Orders stuck in a live stage are
+re-read at most every 6 hours. Only one sync runs at a time.
 
 ### Shopify scope
 
@@ -96,4 +109,5 @@ dashboard totals leave out, so all-time delivered/RTO counts are higher than Uni
 - `lib/sync.ts` — runs all steps within one time budget
 - `lib/db.ts` — tables, the `order_overview` / `order_profit` views
 - `app/api/sync`, `app/api/cron/sync` — manual and scheduled sync
+- `../.github/workflows/sync.yml` — 30-minute timer (repo root)
 - `app/page.tsx` — the dashboard

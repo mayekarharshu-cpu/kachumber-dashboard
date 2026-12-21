@@ -147,10 +147,13 @@ export async function syncUniteeActive(deadline: Deadline) {
   }
 
   // Orders we still think are live but were not in any live tab have moved on
-  // (delivered, RTO, ...). Re-read them one by one, oldest first.
+  // (delivered, RTO, ...). Re-read them one by one, oldest first. Some never
+  // leave a live stage (e.g. stuck "pickup pending"), so each order is re-read
+  // at most every 6 hours to keep frequent syncs light on Unitee.
   const stale = await query<{ order_id: string }>(
     `SELECT order_id FROM unitee_orders WHERE stage IN ('pending','in_transit','ndr') AND last_seen_at < $1
-     ORDER BY last_seen_at LIMIT 120`,
+       AND (refreshed_at IS NULL OR refreshed_at < NOW() - INTERVAL '6 hours')
+     ORDER BY refreshed_at NULLS FIRST, last_seen_at LIMIT 120`,
     [startedAt.toISOString()]
   );
   let refreshed = 0;
@@ -160,6 +163,7 @@ export async function syncUniteeActive(deadline: Deadline) {
     const docs = await Promise.all(batch.map((id) =>
       authed(`${API_BASE}/api/orders/users/{uid}/orders/${encodeURIComponent(id)}`).catch(() => null)));
     refreshed += (await saveOrders(docs.filter(Boolean))).length;
+    await query("UPDATE unitee_orders SET refreshed_at = NOW() WHERE order_id = ANY($1::text[])", [batch]);
   }
   return { counts, refreshed, complete: delayed.complete && queue.length === 0 };
 }

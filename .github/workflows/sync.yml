@@ -1,0 +1,36 @@
+# Syncs the dashboard with Shopify + Unitee every 30 minutes.
+# Needs one repository secret: Settings -> Secrets and variables -> Actions ->
+# New repository secret, name CRON_SECRET, same value as CRON_SECRET in Vercel.
+# A failed run (sync error) sends GitHub's usual failed-workflow email.
+name: Dashboard sync
+
+on:
+  schedule:
+    - cron: "7,37 * * * *" # every 30 min (GitHub may start it a few minutes late)
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: dashboard-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run sync
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL || 'https://kachumber-dashboard-vgme.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::CRON_SECRET repository secret is not set; skipping."
+            exit 0
+          fi
+          # The repo is public, so only the status code is printed, never the response.
+          code=$(curl -s -o /dev/null -w "%{http_code}" -m 80 \
+            -H "Authorization: Bearer $CRON_SECRET" "$DASHBOARD_URL/api/cron/sync")
+          echo "Sync returned HTTP $code"
+          [ "$code" = "200" ]
