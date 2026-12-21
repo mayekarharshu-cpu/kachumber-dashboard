@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Raw = Record<string, any>;
 
-export type Stage = "pending" | "in_transit" | "delivered" | "ndr" | "rto" | "returned" | "cancelled";
+export type Stage = "pending" | "in_transit" | "delivered" | "ndr" | "lost" | "rto" | "returned" | "cancelled";
 
 export type UniteeOrderRow = {
   order_id: string;
@@ -105,9 +105,12 @@ export function stageFor(o: Raw): Stage {
   const status = String(o.status ?? "").toLowerCase();
   const t = String(o.tracking_status ?? o.current_status ?? "").toLowerCase().trim();
   if (status.includes("cancel") || t.includes("cancel")) return "cancelled";
+  // No courier scan yet: Unitee lists these under "pending" even when an AWB is assigned.
+  if (!t) return "pending";
   if (t.includes("rto") || t.includes("return to origin")) return "rto";
   if (t.includes("return")) return "returned";
   if (t.startsWith("delivered")) return "delivered";
+  if (/\blost\b/.test(t)) return "lost";
   if (t.includes("undelivered") || t.includes("ndr") || t.includes("exception")) return "ndr";
   if (/transit|out.for.delivery|pickup completed|picked|shipped|dispatched|reached|received|rescheduled/.test(t)) return "in_transit";
   if (t.includes("pickup pending") || t.includes("pending")) return "pending";

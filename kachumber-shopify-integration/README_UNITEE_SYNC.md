@@ -8,7 +8,7 @@ Shopify order sync, and shows profit, fulfilment, delays and open tickets on one
 | From | What | How |
 |---|---|---|
 | Shopify | Every order changed since the last run: totals, refunds, cancellations, payment/fulfilment status | Admin GraphQL, 100 per page, resumes from the last `updated_at` |
-| Unitee orders | Stage (not shipped / in transit / NDR / delivered / RTO / returned / cancelled), AWB, courier, last scan, delay reason, Unitee's price | The same endpoints the unitee.in web app uses |
+| Unitee orders | Stage (not shipped / in transit / NDR / lost / delivered / RTO / returned / cancelled / no status), AWB, courier, last scan, delay reason, Unitee's price | The same endpoints the unitee.in web app uses |
 | Unitee tickets | Category, status, what was asked for, linked order | Same |
 | Unitee wallet | Every charge: order charges, exchange charges, RTO fees, return fees, credit notes, cancellations | Unitee's Firestore, read in time order from the last saved point |
 
@@ -76,8 +76,17 @@ An order is flagged when any of these is true:
 - not shipped 3+ days after ordering
 - in transit 8+ days after shipping
 - in Shopify, unfulfilled, and not confirmed in Unitee after 2 days
+- the courier marked it **lost**
 
 NDR orders are listed with them under **Needs attention**.
+
+Stages follow Unitee's own tabs: an order with an AWB but no courier scan yet is
+**not shipped** (Unitee's "pending"). An order with no courier status that Unitee no
+longer lists as pending (mostly old 2025 orders) is **no status**: it is counted
+under Orders but not as live, delayed or profit.
+
+"All time" includes Unitee's older Feb–Jul 2025 orders, which Unitee's own
+dashboard totals leave out, so all-time delivered/RTO counts are higher than Unitee's.
 
 ## Files
 
