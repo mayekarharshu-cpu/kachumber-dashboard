@@ -1,17 +1,48 @@
-import { ensureSchema, logSync } from "./db";
+import { ensureSchema, logSync, getState, query } from "./db";
 import { syncShopifyOrders } from "./shopify";
 import { syncUniteeActive, syncUniteeSweep, syncUniteeTickets, syncUniteeWallet } from "./unitee";
 
 type StepResult = { ok: boolean; complete: boolean; detail: unknown };
+type Step = { name: string; run: (deadline: number) => Promise<{ complete: boolean }>; due?: () => Promise<boolean> };
 
-const STEPS: [string, (deadline: number) => Promise<{ complete: boolean }>][] = [
-  ["shopify", (d) => syncShopifyOrders(d)],
-  ["unitee_active", syncUniteeActive],
-  ["unitee_tickets", syncUniteeTickets],
-  ["unitee_wallet", syncUniteeWallet],
-  // Last: walks all ~12k orders over several runs to catch status changes on old orders.
-  ["unitee_all_orders", syncUniteeSweep]
+// The full pass re-reads all ~14k Unitee orders (~70 requests). Syncs run every
+// 30 minutes, so the full pass only starts once a day; once started, later runs
+// finish it. Everything else is a handful of requests per run.
+const FULL_PASS_EVERY_HOURS = 20;
+
+async function fullPassDue() {
+  const inProgress = await getState<{ cursor: string | null }>("unitee_sweep");
+  if (inProgress?.cursor) return true;
+  const last = await getState<{ at: string }>("unitee_sweep_last_complete");
+  return !last?.at || Date.now() - new Date(last.at).getTime() > FULL_PASS_EVERY_HOURS * 3_600_000;
+}
+
+const STEPS: Step[] = [
+  { name: "shopify", run: (d) => syncShopifyOrders(d) },
+  { name: "unitee_active", run: syncUniteeActive },
+  { name: "unitee_tickets", run: syncUniteeTickets },
+  { name: "unitee_wallet", run: syncUniteeWallet },
+  // Last: walks every order to catch status changes on old ones.
+  { name: "unitee_all_orders", run: syncUniteeSweep, due: fullPassDue }
 ];
+
+const LOCK_SECONDS = 75; // longer than one run (maxDuration 60s)
+
+/** Only one sync at a time (timer, dashboard auto-sync and the button can overlap). */
+async function takeLock() {
+  const r = await query(
+    `INSERT INTO sync_state (key, value, updated_at) VALUES ('sync_lock', 'true'::jsonb, NOW())
+     ON CONFLICT (key) DO UPDATE SET updated_at = NOW()
+       WHERE sync_state.updated_at < NOW() - ($1 * INTERVAL '1 second')
+     RETURNING key`,
+    [LOCK_SECONDS]
+  );
+  return r.rows.length > 0;
+}
+
+async function releaseLock() {
+  await query("UPDATE sync_state SET updated_at = NOW() - INTERVAL '1 day' WHERE key = 'sync_lock'");
+}
 
 /**
  * Runs every sync step inside one time budget. A step that runs out of time
@@ -19,22 +50,28 @@ const STEPS: [string, (deadline: number) => Promise<{ complete: boolean }>][] = 
  */
 export async function runSync(budgetMs = 50_000) {
   await ensureSchema();
-  const deadline = Date.now() + budgetMs;
-  const results: Record<string, StepResult> = {};
-  for (const [name, fn] of STEPS) {
-    if (deadline - Date.now() < 7_000) { results[name] = { ok: true, complete: false, detail: "skipped: out of time" }; continue; }
-    const started = new Date();
-    try {
-      const r = await fn(deadline);
-      results[name] = { ok: true, complete: r.complete, detail: r };
-      await logSync(name, started, true, r);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      results[name] = { ok: false, complete: false, detail: message };
-      await logSync(name, started, false, { error: message }).catch(() => {});
+  if (!(await takeLock())) return { ok: true, more: false, busy: true, results: {} as Record<string, StepResult> };
+  try {
+    const deadline = Date.now() + budgetMs;
+    const results: Record<string, StepResult> = {};
+    for (const step of STEPS) {
+      if (deadline - Date.now() < 7_000) { results[step.name] = { ok: true, complete: false, detail: "skipped: out of time" }; continue; }
+      if (step.due && !(await step.due())) { results[step.name] = { ok: true, complete: true, detail: "not due" }; continue; }
+      const started = new Date();
+      try {
+        const r = await step.run(deadline);
+        results[step.name] = { ok: true, complete: r.complete, detail: r };
+        await logSync(step.name, started, true, r);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        results[step.name] = { ok: false, complete: false, detail: message };
+        await logSync(step.name, started, false, { error: message }).catch(() => {});
+      }
     }
+    const more = Object.values(results).some((r) => r.ok && !r.complete);
+    const ok = Object.values(results).every((r) => r.ok);
+    return { ok, more, busy: false, results };
+  } finally {
+    await releaseLock().catch(() => {});
   }
-  const more = Object.values(results).some((r) => r.ok && !r.complete);
-  const ok = Object.values(results).every((r) => r.ok);
-  return { ok, more, results };
 }

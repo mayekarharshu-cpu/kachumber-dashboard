@@ -108,6 +108,8 @@ export const SCHEMA_STATEMENTS = [
   `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS parent_order_id TEXT`,
   // Set by the live sync: is this order on Unitee's own "pending" tab right now?
   `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS in_pending_tab BOOLEAN`,
+  // When the live sync last re-read this order on its own (see syncUniteeActive).
+  `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS refreshed_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_stage_idx ON unitee_orders (stage)`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_date_idx ON unitee_orders (order_date)`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_parent_idx ON unitee_orders (parent_order_id)`,
