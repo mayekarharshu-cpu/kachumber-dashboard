@@ -52,8 +52,20 @@ export default function SyncButton({ lastSyncAt }: { lastSyncAt: string | null }
     }
   }
 
-  return <div className="syncControl">
-    <button onClick={() => sync()} disabled={busy}>{busy ? "Syncing…" : "Sync Shopify + Unitee"}</button>
-    {message && <span className="muted" role="status">{message}</span>}
+  const failed = message.startsWith("Finished with errors") || message === "Sync failed" || /^HTTP|error/i.test(message);
+  const tone = busy ? "busy" : failed ? "bad" : "ok";
+  const ago = lastSyncAt ? Math.round((Date.now() - new Date(lastSyncAt).getTime()) / 60_000) : null;
+  const idleText = ago === null ? "Never synced" : ago < 45 ? "Up to date" : `Synced ${ago < 120 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago`;
+  const statusText = busy ? message || "Syncing…" : failed ? "Sync error" : message && message !== "Up to date" ? message : idleText;
+
+  return <div className="syncWrap">
+    <div className="syncPill">
+      <button onClick={() => sync()} disabled={busy} className="syncButton">
+        <svg viewBox="0 0 24 24" aria-hidden="true" className={busy ? "spin" : undefined}><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4" /></svg>
+        Sync Shopify + Unitee
+      </button>
+      <span className={`syncStatus ${tone}`} role="status"><span className="syncDot" aria-hidden="true" />{statusText}</span>
+    </div>
+    {failed && <p className="syncError" role="alert">{message}</p>}
   </div>;
 }
