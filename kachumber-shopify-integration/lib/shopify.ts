@@ -1,12 +1,16 @@
-import { query, ensureSchema } from "./db";
+import { query, ensureSchema, upsertMany, getState, setState } from "./db";
 
 type ShopifyOrder = {
   id: string;
   name: string;
   createdAt: string;
+  updatedAt: string;
+  cancelledAt: string | null;
   displayFinancialStatus: string | null;
   displayFulfillmentStatus: string | null;
   currentTotalPriceSet: { shopMoney: { amount: string; currencyCode: string } };
+  totalPriceSet?: { shopMoney: { amount: string } };
+  totalRefundedSet?: { shopMoney: { amount: string } };
   paymentGatewayNames: string[];
   tags: string[];
 };
@@ -58,59 +62,86 @@ export async function getShopifyToken() {
   return payload.access_token as string;
 }
 
-export async function syncShopifyOrders() {
+const ORDER_COLUMNS: Record<string, string> = {
+  shopify_order_id: "text", order_number: "text", order_name: "text", created_at: "timestamptz",
+  updated_at: "timestamptz", cancelled_at: "timestamptz", financial_status: "text", fulfillment_status: "text",
+  total_amount: "numeric", total_price: "numeric", total_refunded: "numeric", currency_code: "text",
+  payment_gateways: "jsonb", tags: "jsonb"
+};
+
+/**
+ * Pulls every order changed since the last run, oldest change first, 100 per
+ * page, and stops before `deadline` so it fits in one serverless call. The next
+ * run continues from the saved point. Without the read_all_orders scope Shopify
+ * only returns orders from the last 60 days.
+ */
+export async function syncShopifyOrders(deadline = Date.now() + 45_000) {
   await ensureSchema();
   const shop = required("SHOPIFY_STORE_DOMAIN");
   const version = process.env.SHOPIFY_API_VERSION || "2026-10";
   const token = await getShopifyToken();
-  const gql = `query RecentOrders {
-    orders(first: 100, sortKey: CREATED_AT, reverse: true) {
-      edges {
-        node {
-          id
-          name
-          createdAt
-          displayFinancialStatus
-          displayFulfillmentStatus
-          currentTotalPriceSet { shopMoney { amount currencyCode } }
-          paymentGatewayNames
-          tags
-        }
+  const state = await getState<{ updatedSince: string | null }>("shopify_orders");
+  const since = state?.updatedSince ?? null;
+  const gql = `query Orders($cursor: String, $q: String) {
+    orders(first: 100, after: $cursor, sortKey: UPDATED_AT, query: $q) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id
+        name
+        createdAt
+        updatedAt
+        cancelledAt
+        displayFinancialStatus
+        displayFulfillmentStatus
+        currentTotalPriceSet { shopMoney { amount currencyCode } }
+        totalPriceSet { shopMoney { amount } }
+        totalRefundedSet { shopMoney { amount } }
+        paymentGatewayNames
+        tags
       }
     }
   }`;
-  const response = await fetch(`https://${shop}/admin/api/${version}/graphql.json`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Shopify-Access-Token": token
-    },
-    body: JSON.stringify({ query: gql }),
-    cache: "no-store"
-  });
-  const result = await response.json();
-  if (!response.ok || result.errors?.length) {
-    throw new Error(`Shopify order query failed: ${JSON.stringify(result.errors || result)}`);
+  // Small overlap so edits made during the previous run are not missed.
+  const q = since ? `updated_at:>='${new Date(new Date(since).getTime() - 10 * 60_000).toISOString()}'` : null;
+  let cursor: string | null = null;
+  let synced = 0;
+  let complete = false;
+  let newest = since;
+  while (deadline - Date.now() > 6_000) {
+    const response: Response = await fetch(`https://${shop}/admin/api/${version}/graphql.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+      body: JSON.stringify({ query: gql, variables: { cursor, q } }),
+      cache: "no-store"
+    });
+    const result: any = await response.json();
+    if (!response.ok || result.errors?.length) {
+      throw new Error(`Shopify order query failed: ${JSON.stringify(result.errors || result)}`);
+    }
+    const page: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: ShopifyOrder[] } = result.data.orders;
+    const orders: ShopifyOrder[] = page.nodes;
+    await upsertMany("shopify_orders", ORDER_COLUMNS, ["shopify_order_id"], orders.map((o) => ({
+      shopify_order_id: o.id,
+      order_number: o.id.replace(/^.*\//, ""),
+      order_name: o.name,
+      created_at: o.createdAt,
+      updated_at: o.updatedAt,
+      cancelled_at: o.cancelledAt,
+      financial_status: o.displayFinancialStatus,
+      fulfillment_status: o.displayFulfillmentStatus,
+      total_amount: o.currentTotalPriceSet.shopMoney.amount,
+      total_price: o.totalPriceSet?.shopMoney.amount ?? o.currentTotalPriceSet.shopMoney.amount,
+      total_refunded: o.totalRefundedSet?.shopMoney.amount ?? 0,
+      currency_code: o.currentTotalPriceSet.shopMoney.currencyCode,
+      payment_gateways: o.paymentGatewayNames || [],
+      tags: o.tags || []
+    })), "synced_at = NOW()");
+    synced += orders.length;
+    for (const o of orders) if (!newest || o.updatedAt > newest) newest = o.updatedAt;
+    // Pages are in updated order, so everything up to `newest` is saved.
+    if (newest) await setState("shopify_orders", { updatedSince: newest });
+    if (!page.pageInfo.hasNextPage) { complete = true; break; }
+    cursor = page.pageInfo.endCursor;
   }
-  const orders: ShopifyOrder[] = result.data.orders.edges.map((edge: {node: ShopifyOrder}) => edge.node);
-  for (const order of orders) {
-    await query(
-      `INSERT INTO shopify_orders
-       (shopify_order_id, order_name, created_at, financial_status, fulfillment_status,
-        total_amount, currency_code, payment_gateways, tags, synced_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,NOW())
-       ON CONFLICT (shopify_order_id) DO UPDATE SET
-        order_name=EXCLUDED.order_name, created_at=EXCLUDED.created_at,
-        financial_status=EXCLUDED.financial_status, fulfillment_status=EXCLUDED.fulfillment_status,
-        total_amount=EXCLUDED.total_amount, currency_code=EXCLUDED.currency_code,
-        payment_gateways=EXCLUDED.payment_gateways, tags=EXCLUDED.tags, synced_at=NOW()`,
-      [
-        order.id, order.name, order.createdAt, order.displayFinancialStatus,
-        order.displayFulfillmentStatus, order.currentTotalPriceSet.shopMoney.amount,
-        order.currentTotalPriceSet.shopMoney.currencyCode,
-        JSON.stringify(order.paymentGatewayNames || []), JSON.stringify(order.tags || [])
-      ]
-    );
-  }
-  return orders.length;
+  return { synced, complete };
 }

@@ -31,7 +31,7 @@ Never put secrets in GitHub, browser code, screenshots, or chat. Do not paste th
 3. Vercel should redeploy automatically. If not, use Deployments → Redeploy.
 4. Open the production domain. It should redirect to `/login`.
 5. Sign in with `DASHBOARD_PASSWORD`.
-6. Click **Sync Shopify orders**. The first sync creates the database tables and imports up to 100 recent orders.
+6. Click **Sync Shopify + Unitee**. See README_UNITEE_SYNC.md for the Unitee setup.
 
 ## Security and limitations
 - The dashboard is password-protected; use a strong password and keep the session secret private.
