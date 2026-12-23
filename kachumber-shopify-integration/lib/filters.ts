@@ -47,7 +47,7 @@ export const PRODUCT_SORTS: Record<string, { label: string; sql: string }> = {
  */
 export const PRODUCT_AGG = `SELECT product_key,
     COALESCE((ARRAY_AGG(product_name ORDER BY order_date DESC) FILTER (WHERE product_name IS NOT NULL))[1],
-      (ARRAY_AGG(sku_base ORDER BY order_date DESC) FILTER (WHERE sku_base IS NOT NULL))[1], 'Unknown product') AS name,
+      'Unitee SKU ' || (ARRAY_AGG(sku_base ORDER BY order_date DESC) FILTER (WHERE sku_base IS NOT NULL))[1], 'Unknown product') AS name,
     STRING_AGG(DISTINCT sku_base, ', ') AS skus,
     (ARRAY_AGG(shopify_product_id ORDER BY order_date DESC) FILTER (WHERE shopify_product_id IS NOT NULL))[1] AS shopify_id,
     COALESCE(SUM(units) FILTER (WHERE stage <> 'cancelled'), 0) AS units,

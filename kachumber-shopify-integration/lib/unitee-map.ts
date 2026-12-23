@@ -74,7 +74,7 @@ export type WalletLine = {
  */
 export type UniteeItem = {
   sku: string | null; size: string | null; units: number;
-  name: string | null; product_id: string | null; price: number | null; cost: number | null;
+  name: string | null; design: string | null; product_id: string | null; price: number | null; cost: number | null;
   /** Unitee's price for the blank garment and for printing it (per unit). */
   blank: number | null; print: number | null;
 };
@@ -168,7 +168,7 @@ export function mapOrder(o: Raw): UniteeOrderRow | null {
       // TEE - M"); the variant after the last " - " is dropped. productName (item or design) is
       // the blank tee ("Black Oversized T-shirt"), so it is never used; designName is Unitee's
       // own label for the artwork and only a fallback.
-      name: productTitle(i?.name) ?? str(d.designName, 160),
+      name: productTitle(i?.name), design: str(d.designName, 160),
       // Shopify's product (one per design). Unitee's own productId is the blank tee, so it isn't used.
       product_id: str(d.shopifyProductId, 80)?.replace(/^gid:\/\/shopify\/Product\//, "") ?? null,
       price: price !== null && price >= 0 ? price : null,

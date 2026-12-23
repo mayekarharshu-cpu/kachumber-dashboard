@@ -13,6 +13,7 @@ type ShopifyOrder = {
   totalRefundedSet?: { shopMoney: { amount: string } };
   paymentGatewayNames: string[];
   tags: string[];
+  lineItems?: { nodes: { title: string | null; sku: string | null; quantity: number | null }[] };
 };
 
 function required(name: string) {
@@ -66,8 +67,13 @@ const ORDER_COLUMNS: Record<string, string> = {
   shopify_order_id: "text", order_number: "text", order_name: "text", created_at: "timestamptz",
   updated_at: "timestamptz", cancelled_at: "timestamptz", financial_status: "text", fulfillment_status: "text",
   total_amount: "numeric", total_price: "numeric", total_refunded: "numeric", currency_code: "text",
-  payment_gateways: "jsonb", tags: "jsonb"
+  payment_gateways: "jsonb", tags: "jsonb", line_items: "jsonb"
 };
+
+/** Bumped when the order query gains fields: the next run re-reads every order once. */
+export const SHOPIFY_FIELDS_VERSION = 2;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 
 /**
  * Pulls every order changed since the last run, oldest change first, 100 per
@@ -80,10 +86,13 @@ export async function syncShopifyOrders(deadline = Date.now() + 45_000) {
   const shop = required("SHOPIFY_STORE_DOMAIN");
   const version = process.env.SHOPIFY_API_VERSION || "2026-10";
   const token = await getShopifyToken();
-  const state = await getState<{ updatedSince: string | null }>("shopify_orders");
-  const since = state?.updatedSince ?? null;
+  const state = await getState<{ updatedSince: string | null; fieldsVersion?: number }>("shopify_orders");
+  // Orders saved before the product lines were fetched are read again once, from the start.
+  const refetch = (state?.fieldsVersion ?? 1) < SHOPIFY_FIELDS_VERSION;
+  if (refetch) await setState("shopify_orders", { updatedSince: null, fieldsVersion: SHOPIFY_FIELDS_VERSION });
+  const since = refetch ? null : state?.updatedSince ?? null;
   const gql = `query Orders($cursor: String, $q: String) {
-    orders(first: 100, after: $cursor, sortKey: UPDATED_AT, query: $q) {
+    orders(first: 35, after: $cursor, sortKey: UPDATED_AT, query: $q) {
       pageInfo { hasNextPage endCursor }
       nodes {
         id
@@ -98,9 +107,11 @@ export async function syncShopifyOrders(deadline = Date.now() + 45_000) {
         totalRefundedSet { shopMoney { amount } }
         paymentGatewayNames
         tags
+        lineItems(first: 8) { nodes { title sku quantity } }
       }
     }
   }`;
+  // Query cost stays well under Shopify's 1000-point limit: about 35 × (7 + 2 + 8) ≈ 600.
   // Small overlap so edits made during the previous run are not missed.
   const q = since ? `updated_at:>='${new Date(new Date(since).getTime() - 10 * 60_000).toISOString()}'` : null;
   let cursor: string | null = null;
@@ -115,6 +126,12 @@ export async function syncShopifyOrders(deadline = Date.now() + 45_000) {
       cache: "no-store"
     });
     const result: any = await response.json();
+    // Shopify limits query cost per second; wait for it to refill and ask again.
+    if (result.errors?.some((e: any) => e?.extensions?.code === "THROTTLED")) {
+      if (deadline - Date.now() < 9_000) break;
+      await sleep(2_000);
+      continue;
+    }
     if (!response.ok || result.errors?.length) {
       throw new Error(`Shopify order query failed: ${JSON.stringify(result.errors || result)}`);
     }
@@ -134,12 +151,14 @@ export async function syncShopifyOrders(deadline = Date.now() + 45_000) {
       total_refunded: o.totalRefundedSet?.shopMoney.amount ?? 0,
       currency_code: o.currentTotalPriceSet.shopMoney.currencyCode,
       payment_gateways: o.paymentGatewayNames || [],
-      tags: o.tags || []
+      tags: o.tags || [],
+      // Product lines, for product names: title is the store's product title, sku the variant's.
+      line_items: (o.lineItems?.nodes ?? []).map((l) => ({ title: text(l.title, 160), sku: text(l.sku, 120), units: Number(l.quantity) || 1 }))
     })), "synced_at = NOW()");
     synced += orders.length;
     for (const o of orders) if (!newest || o.updatedAt > newest) newest = o.updatedAt;
     // Pages are in updated order, so everything up to `newest` is saved.
-    if (newest) await setState("shopify_orders", { updatedSince: newest });
+    if (newest) await setState("shopify_orders", { updatedSince: newest, fieldsVersion: SHOPIFY_FIELDS_VERSION });
     if (!page.pageInfo.hasNextPage) { complete = true; break; }
     cursor = page.pageInfo.endCursor;
   }

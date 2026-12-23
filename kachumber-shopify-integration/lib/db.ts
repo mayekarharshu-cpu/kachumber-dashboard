@@ -66,6 +66,7 @@ export const SCHEMA_STATEMENTS = [
   `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
   `UPDATE shopify_orders SET order_number = regexp_replace(shopify_order_id, '^.*/', '') WHERE order_number IS NULL`,
   `CREATE INDEX IF NOT EXISTS shopify_orders_number_idx ON shopify_orders (order_number)`,
+  `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS line_items JSONB`,
 
   `CREATE TABLE IF NOT EXISTS unitee_tokens (
     id TEXT PRIMARY KEY,
@@ -156,9 +157,9 @@ export const SCHEMA_STATEMENTS = [
 
 // Bump SCHEMA_VERSION on any change below. Until then a cold start costs one
 // query instead of ~30 (each a round trip to the database).
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 // Bump when the views below change; they are then dropped and recreated once.
-export const VIEW_VERSION = 7;
+export const VIEW_VERSION = 8;
 export const VIEW_STATEMENTS = [
   // One row per order across both systems, with stage, delay and profit.
   // Profit rules (documented in README_UNITEE_SYNC.md):
@@ -262,7 +263,10 @@ export const VIEW_STATEMENTS = [
   // per-item cost; when those are missing, by units. So product totals add up
   // to the order totals. A product is a Shopify product (all its sizes and
   // variants); lines without the Shopify id borrow it from other lines with
-  // the same SKU, else fall back to the SKU without its size.
+  // the same SKU or the same name, else are grouped by name, else by SKU.
+  // The name is the store's product title: from Unitee's copy of the line,
+  // else from the Shopify order's own line (same order and SKU, or the order's
+  // only line), else from any Shopify line with that SKU, else Unitee's artwork name.
   `CREATE MATERIALIZED VIEW product_lines AS
   WITH lines AS (
     SELECT o.order_id, o.order_name, o.order_date, o.stage, o.payment_method, o.settled,
@@ -270,7 +274,9 @@ export const VIEW_STATEMENTS = [
       x.n AS line_no,
       NULLIF(x.i->>'sku', '') AS sku,
       UPPER(COALESCE(NULLIF(x.i->>'size', ''), substring(x.i->>'sku' from '(?i)-(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|5XL)$'))) AS size,
-      NULLIF(x.i->>'name', '') AS product_name,
+      NULLIF(x.i->>'name', '') AS unitee_name,
+      NULLIF(x.i->>'design', '') AS design_name,
+      COUNT(*) OVER (PARTITION BY o.order_id) AS order_lines,
       NULLIF(x.i->>'product_id', '') AS shopify_product_id,
       GREATEST(COALESCE((x.i->>'units')::numeric, 1), 1) AS units,
       (x.i->>'price')::numeric AS unit_price,
@@ -281,20 +287,50 @@ export const VIEW_STATEMENTS = [
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.items) = 'array' THEN o.items ELSE '[]'::jsonb END)
       WITH ORDINALITY AS x(i, n)
     WHERE o.in_unitee AND NOT o.is_exchange
+  ), shop AS (
+    SELECT s.order_number, s.created_at, NULLIF(li.i->>'sku', '') AS sku, NULLIF(li.i->>'title', '') AS title,
+      COUNT(*) OVER (PARTITION BY s.order_number) AS order_lines
+    FROM shopify_orders s
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.line_items) = 'array' THEN s.line_items ELSE '[]'::jsonb END) AS li(i)
+  ), by_order_sku AS (
+    SELECT DISTINCT ON (order_number, sku) order_number, sku, title FROM shop
+    WHERE sku IS NOT NULL AND title IS NOT NULL ORDER BY order_number, sku
+  ), single AS (
+    SELECT order_number, title FROM shop WHERE order_lines = 1 AND title IS NOT NULL
+  ), by_sku AS (
+    SELECT DISTINCT ON (sku) sku, title FROM shop
+    WHERE sku IS NOT NULL AND title IS NOT NULL ORDER BY sku, created_at DESC NULLS LAST
+  ), by_base AS (
+    SELECT DISTINCT ON (b) b, title FROM (
+      SELECT regexp_replace(sku, '-(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|5XL|FREE)$', '', 'i') AS b, title, created_at FROM shop
+      WHERE sku IS NOT NULL AND title IS NOT NULL) t
+    ORDER BY b, created_at DESC NULLS LAST
   ), based AS (
     SELECT l.*, NULLIF(regexp_replace(l.sku, '-(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|5XL|FREE)$', '', 'i'), '') AS sku_base
     FROM lines l
+  ), named AS (
+    SELECT b.*, COALESCE(b.unitee_name, os.title, one.title, ks.title, kb.title, b.design_name) AS product_name
+    FROM based b
+    LEFT JOIN by_order_sku os ON os.order_number = b.order_id AND os.sku = b.sku
+    LEFT JOIN single one ON one.order_number = b.order_id AND b.order_lines = 1
+    LEFT JOIN by_sku ks ON ks.sku = b.sku
+    LEFT JOIN by_base kb ON kb.b = b.sku_base
   ), idmap AS (
-    SELECT sku_base, MIN(shopify_product_id) AS shopify_product_id FROM based
+    SELECT sku_base, MIN(shopify_product_id) AS shopify_product_id FROM named
     WHERE sku_base IS NOT NULL AND shopify_product_id IS NOT NULL GROUP BY sku_base
+  ), namemap AS (
+    SELECT UPPER(product_name) AS name, MIN(shopify_product_id) AS shopify_product_id FROM named
+    WHERE product_name IS NOT NULL AND shopify_product_id IS NOT NULL GROUP BY 1
   ), keyed AS (
     SELECT b.*,
-      COALESCE('shopify:' || COALESCE(b.shopify_product_id, m.shopify_product_id), 'sku:' || b.sku_base,
-        'name:' || b.product_name, 'unknown') AS product_key,
+      COALESCE('shopify:' || COALESCE(b.shopify_product_id, m.shopify_product_id, nm.shopify_product_id),
+        'name:' || UPPER(b.product_name), 'sku:' || b.sku_base, 'unknown') AS product_key,
       SUM(COALESCE(b.unit_price, 0) * b.units) OVER w AS price_sum,
       SUM(COALESCE(b.unit_cost, 0) * b.units) OVER w AS cost_sum,
       SUM(b.units) OVER w AS units_sum
-    FROM based b LEFT JOIN idmap m ON m.sku_base = b.sku_base
+    FROM named b
+    LEFT JOIN idmap m ON m.sku_base = b.sku_base
+    LEFT JOIN namemap nm ON nm.name = UPPER(b.product_name)
     WINDOW w AS (PARTITION BY b.order_id)
   )
   SELECT order_id, line_no, order_name, order_date, stage, payment_method, settled,

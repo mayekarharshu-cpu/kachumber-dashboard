@@ -41,7 +41,7 @@ export function productDetail(sp: Params) {
     picker: {
       sql: `SELECT product_key,
           COALESCE((ARRAY_AGG(product_name ORDER BY order_date DESC) FILTER (WHERE product_name IS NOT NULL))[1],
-            (ARRAY_AGG(sku_base ORDER BY order_date DESC) FILTER (WHERE sku_base IS NOT NULL))[1], 'Unknown product') AS name,
+            'Unitee SKU ' || (ARRAY_AGG(sku_base ORDER BY order_date DESC) FILTER (WHERE sku_base IS NOT NULL))[1], 'Unknown product') AS name,
           COALESCE(SUM(units) FILTER (WHERE stage <> 'cancelled'), 0)::int AS units
         FROM product_lines WHERE order_date >= $1 GROUP BY product_key ORDER BY units DESC, name LIMIT 400`,
       args: [range.since]
