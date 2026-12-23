@@ -32,6 +32,7 @@ export function ordersFilter(sp: Params) {
 const MARGIN_OK = "settled_units >= 3 AND revenue > 0";
 export const PRODUCT_SORTS: Record<string, { label: string; sql: string }> = {
   units: { label: "Most sold", sql: "units DESC, revenue DESC NULLS LAST" },
+  piece_profit: { label: "Highest profit per piece", sql: "CASE WHEN settled_units >= 3 THEN profit / settled_units END DESC NULLS LAST, units DESC" },
   revenue: { label: "Highest revenue", sql: "revenue DESC NULLS LAST, units DESC" },
   profit: { label: "Highest profit", sql: "profit DESC NULLS LAST, units DESC" },
   margin_high: { label: "Highest margin", sql: `CASE WHEN ${MARGIN_OK} THEN profit / revenue END DESC NULLS LAST, units DESC` },
@@ -45,7 +46,9 @@ export const PRODUCT_SORTS: Record<string, { label: string; sql: string }> = {
  * Finance page.
  */
 export const PRODUCT_AGG = `SELECT product_key,
-    COALESCE((ARRAY_AGG(product_name ORDER BY order_date DESC) FILTER (WHERE product_name IS NOT NULL))[1], product_key) AS name,
+    COALESCE((ARRAY_AGG(product_name ORDER BY order_date DESC) FILTER (WHERE product_name IS NOT NULL))[1],
+      (ARRAY_AGG(sku_base ORDER BY order_date DESC) FILTER (WHERE sku_base IS NOT NULL))[1], 'Unknown product') AS name,
+    STRING_AGG(DISTINCT sku_base, ', ') AS skus,
     (ARRAY_AGG(shopify_product_id ORDER BY order_date DESC) FILTER (WHERE shopify_product_id IS NOT NULL))[1] AS shopify_id,
     COALESCE(SUM(units) FILTER (WHERE stage <> 'cancelled'), 0) AS units,
     COUNT(DISTINCT order_id) FILTER (WHERE stage <> 'cancelled') AS orders,
@@ -55,7 +58,11 @@ export const PRODUCT_AGG = `SELECT product_key,
     COALESCE(SUM(revenue - cost) FILTER (WHERE settled), 0) AS profit,
     COALESCE(SUM(units) FILTER (WHERE stage IN ('rto','returned')), 0) AS returned_units,
     COALESCE(SUM(units) FILTER (WHERE stage IN ('delivered','rto','returned')), 0) AS closed_units,
-    ROUND(AVG(unit_price), 0) AS avg_price
+    -- Per piece, weighted by units: the store price and what Unitee charges to make one.
+    ROUND(SUM(unit_price * units) FILTER (WHERE unit_price IS NOT NULL) / NULLIF(SUM(units) FILTER (WHERE unit_price IS NOT NULL), 0), 0) AS avg_price,
+    ROUND(SUM(unit_blank * units) FILTER (WHERE unit_blank IS NOT NULL) / NULLIF(SUM(units) FILTER (WHERE unit_blank IS NOT NULL), 0), 0) AS blank_cost,
+    ROUND(SUM(unit_print * units) FILTER (WHERE unit_print IS NOT NULL) / NULLIF(SUM(units) FILTER (WHERE unit_print IS NOT NULL), 0), 0) AS print_cost,
+    ROUND(SUM(unit_cost * units) FILTER (WHERE unit_cost IS NOT NULL) / NULLIF(SUM(units) FILTER (WHERE unit_cost IS NOT NULL), 0), 0) AS make_cost
   FROM product_lines`;
 
 export function productsFilter(sp: Params) {
@@ -63,8 +70,9 @@ export function productsFilter(sp: Params) {
   const pay = sp.pay && PAYMENTS[sp.pay] ? sp.pay : "all";
   const sort = sp.sort && PRODUCT_SORTS[sp.sort] ? sp.sort : "units";
   const q = (sp.q ?? "").trim();
+  const view = sp.view === "totals" ? "totals" : "piece";
   const params: Params = { range: range.key === "90d" ? undefined : range.key, pay: pay === "all" ? undefined : pay,
-    sort: sort === "units" ? undefined : sort, q: q || undefined };
+    sort: sort === "units" ? undefined : sort, q: q || undefined, view: view === "piece" ? undefined : view };
 
   const lineWhere = ["order_date >= $1"];
   const args: unknown[] = [range.since];
@@ -72,11 +80,11 @@ export function productsFilter(sp: Params) {
   // Search applies to the product (latest name or SKU), after grouping.
   let productWhere = "TRUE";
   const term = searchTerm(q);
-  if (term) { args.push(term); productWhere = `(name ILIKE $${args.length} OR product_key ILIKE $${args.length})`; }
+  if (term) { args.push(term); productWhere = `(name ILIKE $${args.length} OR skus ILIKE $${args.length})`; }
   const sql = `WITH agg AS (${PRODUCT_AGG} WHERE ${lineWhere.join(" AND ")} GROUP BY product_key)
     SELECT * FROM agg WHERE ${productWhere}`;
-  return { range, pay, sort, q, params, sql, lineWhere: lineWhere.join(" AND "), args, orderBy: PRODUCT_SORTS[sort].sql,
-    hasFilters: pay !== "all" || !!q || range.key !== "90d" || sort !== "units" };
+  return { range, pay, sort, q, view, params, sql, lineWhere: lineWhere.join(" AND "), args, orderBy: PRODUCT_SORTS[sort].sql,
+    hasFilters: pay !== "all" || !!q || range.key !== "90d" || sort !== "units" || view !== "piece" };
 }
 
 /** CSV text. Text cells that a spreadsheet would run as a formula get a leading quote. */

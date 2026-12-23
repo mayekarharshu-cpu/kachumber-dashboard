@@ -156,9 +156,9 @@ export const SCHEMA_STATEMENTS = [
 
 // Bump SCHEMA_VERSION on any change below. Until then a cold start costs one
 // query instead of ~30 (each a round trip to the database).
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 6;
 // Bump when the views below change; they are then dropped and recreated once.
-export const VIEW_VERSION = 4;
+export const VIEW_VERSION = 6;
 export const VIEW_STATEMENTS = [
   // One row per order across both systems, with stage, delay and profit.
   // Profit rules (documented in README_UNITEE_SYNC.md):
@@ -260,7 +260,9 @@ export const VIEW_STATEMENTS = [
   // order's real revenue is split between its lines by selling price, and its
   // real cost (wallet charge + RTO/return fees − credit notes) by Unitee's
   // per-item cost; when those are missing, by units. So product totals add up
-  // to the order totals. A product is its SKU without the size suffix.
+  // to the order totals. A product is a Shopify product (all its sizes and
+  // variants); lines without the Shopify id borrow it from other lines with
+  // the same SKU, else fall back to the SKU without its size.
   `CREATE MATERIALIZED VIEW product_lines AS
   WITH lines AS (
     SELECT o.order_id, o.order_name, o.order_date, o.stage, o.payment_method, o.settled,
@@ -272,24 +274,32 @@ export const VIEW_STATEMENTS = [
       NULLIF(x.i->>'product_id', '') AS shopify_product_id,
       GREATEST(COALESCE((x.i->>'units')::numeric, 1), 1) AS units,
       (x.i->>'price')::numeric AS unit_price,
-      (x.i->>'cost')::numeric AS unit_cost
+      (x.i->>'cost')::numeric AS unit_cost,
+      (x.i->>'blank')::numeric AS unit_blank,
+      (x.i->>'print')::numeric AS unit_print
     FROM order_facts o
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.items) = 'array' THEN o.items ELSE '[]'::jsonb END)
       WITH ORDINALITY AS x(i, n)
     WHERE o.in_unitee AND NOT o.is_exchange
+  ), based AS (
+    SELECT l.*, NULLIF(regexp_replace(l.sku, '-(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|5XL|FREE)$', '', 'i'), '') AS sku_base
+    FROM lines l
+  ), idmap AS (
+    SELECT sku_base, MIN(shopify_product_id) AS shopify_product_id FROM based
+    WHERE sku_base IS NOT NULL AND shopify_product_id IS NOT NULL GROUP BY sku_base
   ), keyed AS (
-    SELECT l.*,
-      COALESCE(
-        CASE WHEN l.sku IS NOT NULL AND l.size IS NOT NULL AND RIGHT(l.sku, LENGTH(l.size) + 1) = '-' || l.size
-             THEN LEFT(l.sku, LENGTH(l.sku) - LENGTH(l.size) - 1) ELSE l.sku END,
-        'shopify:' || l.shopify_product_id, 'name:' || l.product_name, 'unknown') AS product_key,
-      SUM(COALESCE(l.unit_price, 0) * l.units) OVER w AS price_sum,
-      SUM(COALESCE(l.unit_cost, 0) * l.units) OVER w AS cost_sum,
-      SUM(l.units) OVER w AS units_sum
-    FROM lines l WINDOW w AS (PARTITION BY l.order_id)
+    SELECT b.*,
+      COALESCE('shopify:' || COALESCE(b.shopify_product_id, m.shopify_product_id), 'sku:' || b.sku_base,
+        'name:' || b.product_name, 'unknown') AS product_key,
+      SUM(COALESCE(b.unit_price, 0) * b.units) OVER w AS price_sum,
+      SUM(COALESCE(b.unit_cost, 0) * b.units) OVER w AS cost_sum,
+      SUM(b.units) OVER w AS units_sum
+    FROM based b LEFT JOIN idmap m ON m.sku_base = b.sku_base
+    WINDOW w AS (PARTITION BY b.order_id)
   )
   SELECT order_id, line_no, order_name, order_date, stage, payment_method, settled,
-    product_key, product_name, shopify_product_id, sku, size, units, unit_price, unit_cost,
+    product_key, product_name, COALESCE(shopify_product_id, CASE WHEN product_key LIKE 'shopify:%' THEN SUBSTRING(product_key FROM 9) END) AS shopify_product_id,
+    sku, sku_base, size, units, unit_price, unit_cost, unit_blank, unit_print,
     order_revenue * CASE WHEN price_sum > 0 THEN COALESCE(unit_price, 0) * units / price_sum ELSE units / units_sum END AS revenue,
     order_cost * CASE WHEN cost_sum > 0 THEN COALESCE(unit_cost, 0) * units / cost_sum ELSE units / units_sum END AS cost
   FROM keyed`,
