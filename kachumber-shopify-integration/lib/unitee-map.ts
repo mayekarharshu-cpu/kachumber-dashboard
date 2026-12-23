@@ -26,7 +26,7 @@ export type UniteeOrderRow = {
   total: number | null;
   unitee_total_price: number | null;
   unitee_shipping: number | null;
-  items: { sku: string | null; size: string | null; units: number }[];
+  items: UniteeItem[];
   units: number;
   pickup_pending_reason: string | null;
   shipping_failed_reason: string | null;
@@ -62,6 +62,17 @@ export type WalletLine = {
   amount_signed: number; // + money into the wallet, - money taken out
   occurred_at: string | null;
   raw_type: string;
+};
+
+/**
+ * One product line of a Unitee order. `price` is the selling price per unit;
+ * `cost` is what Unitee charges per unit (blank + print, or the cheaper
+ * re-pack price when it reuses RTO stock). Both are only used to split an
+ * order's real revenue and wallet cost between its products.
+ */
+export type UniteeItem = {
+  sku: string | null; size: string | null; units: number;
+  name: string | null; product_id: string | null; price: number | null; cost: number | null;
 };
 
 export function num(v: unknown): number | null {
@@ -132,11 +143,23 @@ function latestScan(o: Raw): { status: string | null; location: string | null; a
 export function mapOrder(o: Raw): UniteeOrderRow | null {
   const id = str(o.id ?? o.order_id ?? o.unitee_id, 64);
   if (!id) return null;
-  const items = (Array.isArray(o.order_items) ? o.order_items : []).map((i: Raw) => ({
-    sku: str(i?.sku, 120),
-    size: str(i?.size ?? i?.selectedSize, 20),
-    units: Number(i?.units ?? i?.quantity ?? 1) || 1
-  }));
+  const items: UniteeItem[] = (Array.isArray(o.order_items) ? o.order_items : []).map((i: Raw) => {
+    const d: Raw = i?.design && typeof i.design === "object" ? i.design : {};
+    const units = Math.max(1, Math.min(999, Math.round(Number(i?.units ?? i?.quantity ?? 1) || 1)));
+    const price = num(i?.selling_price) ?? num(d.sellingPrice);
+    const cost = num(i?.itemTotalPrice) ?? num(d.totalPrice);
+    return {
+      sku: str(i?.sku, 120),
+      size: str(i?.size ?? i?.selectedSize, 20),
+      units,
+      // Only the product fields: an item's generic "name" is left out in case it holds anything personal.
+      name: str(i?.productName ?? d.productName ?? d.designName, 160),
+      // Shopify's product (one per design). Unitee's own productId is the blank tee, so it isn't used.
+      product_id: str(d.shopifyProductId, 80)?.replace(/^gid:\/\/shopify\/Product\//, "") ?? null,
+      price: price !== null && price >= 0 ? price : null,
+      cost: cost !== null && cost >= 0 ? cost : null
+    };
+  });
   const scan = latestScan(o);
   const root = rootOrderId(id);
   return {

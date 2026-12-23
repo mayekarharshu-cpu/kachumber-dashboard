@@ -119,8 +119,26 @@ dashboard totals leave out, so all-time delivered/RTO counts are higher than Uni
 | Overview `/` | Headline numbers, order status ring, fulfilment, pending actions | Date range. Every status row and action opens the matching filtered Orders list. |
 | Orders `/orders` | Every order with its Unitee stage, cost and profit | Order number, AWB or Unitee ID; stage (incl. delayed, unfulfilled, shipped); COD/prepaid; date; sort (incl. lowest profit) |
 | Operations `/operations` | Delayed, NDR and lost orders, oldest first | Search (incl. courier hub); problem type; payment; date; click a "Why" reason to filter by it |
+| Products `/products` | Best seller, best seller with the highest / lowest margin, most returned; every design with units, revenue, Unitee cost, profit, margin and RTO + return rate | Product name or SKU; sort (most sold, revenue, profit, margin high/low, most returned); COD/prepaid; date |
 | Tickets `/tickets` | Unitee tickets (open by default) and a per-category summary | Ticket ID, order number or text; status; category; date |
 | Finance `/finance` | Profit cards, COD vs prepaid profit, Unitee wallet entries | Date range; wallet entry type; search entry text or order |
 | Sync status `/sync` | Last run of each sync step, recent errors, how syncing works | — |
 
 Lists show 50 rows per page. Filters live in the address bar, so a filtered view can be bookmarked or shared with someone who is logged in.
+
+### Product numbers
+
+A product is one design: its Unitee SKU without the size (`u-315091-M` → `u-315091`), named from Unitee's product name. Each order's real revenue (as on the Finance page) is split between its products by selling price, and its real Unitee cost (wallet charge + RTO/return fees − credit notes) by Unitee's per-item cost (blank + print). So the products always add up to the Finance totals. Margin needs 3+ settled units; "best sellers" are the 10 designs with the most units sold in the period.
+
+Unitee only started sending price and cost per item to this dashboard with this version. The first sync after it is deployed re-reads every Unitee order once (about 70 requests spread over a few runs), so older orders get them too.
+
+## Downloading data (for Excel or ChatGPT)
+
+Orders and Products have a **Download CSV** link. It downloads exactly what the page shows with its current filters (all pages, not just the first 50 rows). The files hold order numbers, stages, amounts and product names: no customer names, phones or addresses (the dashboard never stores those). The dashboard itself stays private: there is no public link to the data.
+
+## Speed
+
+- Pages read saved copies of the order and product tables (`order_facts`, `product_lines`), rebuilt after every sync, instead of recomputing the join of all ~14k orders on every page view.
+- A fresh server start checks the database version with one query instead of ~30.
+- Opening the dashboard only starts a sync when the 30-minute timer has fallen behind (data over 45 min old).
+- **Server region**: Vercel runs the server code in Washington, USA (`iad1`) unless told otherwise. The *Sync status* page shows where the server and the database are and how long one database round trip takes. If they're in different places, set Vercel → Project → Settings → Functions → **Function Region** to the region closest to the database (e.g. Mumbai `bom1` for Neon `ap-south-1`, Singapore `sin1` for `ap-southeast-1`), then redeploy.

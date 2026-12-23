@@ -60,10 +60,10 @@ export default async function OperationsPage({ searchParams = {} }: { searchPara
     const [r, c, rs] = await Promise.all([
       query<Row>(`SELECT order_id, order_name, order_date, payment_method, stage, ${WHY} AS why,
           last_scan_status, last_scan_location, awb, courier
-        FROM order_profit WHERE ${listSql} ORDER BY ${SORTS[sort].sql}
+        FROM order_facts WHERE ${listSql} ORDER BY ${SORTS[sort].sql}
         LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, listArgs),
-      query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM order_profit WHERE ${listSql}`, listArgs),
-      query<{ why: string; c: number }>(`SELECT ${WHY} AS why, COUNT(*)::int AS c FROM order_profit WHERE ${baseSql}
+      query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM order_facts WHERE ${listSql}`, listArgs),
+      query<{ why: string; c: number }>(`SELECT ${WHY} AS why, COUNT(*)::int AS c FROM order_facts WHERE ${baseSql}
         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 12`, args)
     ]);
     rows = r.rows; total = n(c.rows[0]?.c); reasons = rs.rows;

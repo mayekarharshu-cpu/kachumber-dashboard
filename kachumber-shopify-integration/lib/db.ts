@@ -154,8 +154,11 @@ export const SCHEMA_STATEMENTS = [
   )`
 ];
 
+// Bump SCHEMA_VERSION on any change below. Until then a cold start costs one
+// query instead of ~30 (each a round trip to the database).
+export const SCHEMA_VERSION = 4;
 // Bump when the views below change; they are then dropped and recreated once.
-export const VIEW_VERSION = 3;
+export const VIEW_VERSION = 4;
 export const VIEW_STATEMENTS = [
   // One row per order across both systems, with stage, delay and profit.
   // Profit rules (documented in README_UNITEE_SYNC.md):
@@ -244,23 +247,84 @@ export const VIEW_STATEMENTS = [
   `CREATE OR REPLACE VIEW order_profit AS
   SELECT o.*,
     o.revenue - o.fulfilment_cost - o.return_cost + o.credits AS profit
-  FROM order_overview o`
+  FROM order_overview o`,
+
+  // The pages read these saved copies instead of recomputing the join above on
+  // every request. refreshFacts() rebuilds them after each sync (every 30 min).
+  `CREATE MATERIALIZED VIEW order_facts AS SELECT * FROM order_profit`,
+  `CREATE INDEX order_facts_date_idx ON order_facts (order_date)`,
+  `CREATE INDEX order_facts_id_idx ON order_facts (order_id)`,
+  `CREATE INDEX order_facts_stage_idx ON order_facts (stage)`,
+
+  // One row per product line of a Unitee order (exchanges excluded). The
+  // order's real revenue is split between its lines by selling price, and its
+  // real cost (wallet charge + RTO/return fees − credit notes) by Unitee's
+  // per-item cost; when those are missing, by units. So product totals add up
+  // to the order totals. A product is its SKU without the size suffix.
+  `CREATE MATERIALIZED VIEW product_lines AS
+  WITH lines AS (
+    SELECT o.order_id, o.order_name, o.order_date, o.stage, o.payment_method, o.settled,
+      o.revenue AS order_revenue, o.fulfilment_cost + o.return_cost - o.credits AS order_cost,
+      x.n AS line_no,
+      NULLIF(x.i->>'sku', '') AS sku,
+      NULLIF(x.i->>'size', '') AS size,
+      NULLIF(x.i->>'name', '') AS product_name,
+      NULLIF(x.i->>'product_id', '') AS shopify_product_id,
+      GREATEST(COALESCE((x.i->>'units')::numeric, 1), 1) AS units,
+      (x.i->>'price')::numeric AS unit_price,
+      (x.i->>'cost')::numeric AS unit_cost
+    FROM order_facts o
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.items) = 'array' THEN o.items ELSE '[]'::jsonb END)
+      WITH ORDINALITY AS x(i, n)
+    WHERE o.in_unitee AND NOT o.is_exchange
+  ), keyed AS (
+    SELECT l.*,
+      COALESCE(
+        CASE WHEN l.sku IS NOT NULL AND l.size IS NOT NULL AND RIGHT(l.sku, LENGTH(l.size) + 1) = '-' || l.size
+             THEN LEFT(l.sku, LENGTH(l.sku) - LENGTH(l.size) - 1) ELSE l.sku END,
+        'shopify:' || l.shopify_product_id, 'name:' || l.product_name, 'unknown') AS product_key,
+      SUM(COALESCE(l.unit_price, 0) * l.units) OVER w AS price_sum,
+      SUM(COALESCE(l.unit_cost, 0) * l.units) OVER w AS cost_sum,
+      SUM(l.units) OVER w AS units_sum
+    FROM lines l WINDOW w AS (PARTITION BY l.order_id)
+  )
+  SELECT order_id, line_no, order_name, order_date, stage, payment_method, settled,
+    product_key, product_name, shopify_product_id, sku, size, units, unit_price, unit_cost,
+    order_revenue * CASE WHEN price_sum > 0 THEN COALESCE(unit_price, 0) * units / price_sum ELSE units / units_sum END AS revenue,
+    order_cost * CASE WHEN cost_sum > 0 THEN COALESCE(unit_cost, 0) * units / cost_sum ELSE units / units_sum END AS cost
+  FROM keyed`,
+  `CREATE INDEX product_lines_date_idx ON product_lines (order_date)`,
+  `CREATE INDEX product_lines_key_idx ON product_lines (product_key)`
 ];
+
+/** Rebuild the saved copies the pages read. Called after every sync. */
+export async function refreshFacts() {
+  await query("REFRESH MATERIALIZED VIEW order_facts");
+  await query("REFRESH MATERIALIZED VIEW product_lines");
+  await setState("facts_refreshed_at", { at: new Date().toISOString() });
+}
 
 export async function ensureSchema() {
   if (!global.__kachumberSchema) {
     global.__kachumberSchema = (async () => {
+      // Fast path: the database is already on this version.
+      const ready = await query<{ value: number }>("SELECT value FROM sync_state WHERE key = 'schema_version'").catch(() => null);
+      if (Number(ready?.rows[0]?.value) === SCHEMA_VERSION) return;
+
       for (const sql of SCHEMA_STATEMENTS) await query(sql);
       const v = await query<{ value: number }>("SELECT value FROM sync_state WHERE key = 'view_version'");
       const current = Number(v.rows[0]?.value ?? 0);
-      const exists = await query<{ n: number }>("SELECT COUNT(*)::int AS n FROM pg_views WHERE viewname = 'order_profit'");
+      const exists = await query<{ n: number }>("SELECT COUNT(*)::int AS n FROM pg_matviews WHERE matviewname = 'product_lines'");
       if (current !== VIEW_VERSION || !exists.rows[0]?.n) {
+        await query("DROP MATERIALIZED VIEW IF EXISTS product_lines");
+        await query("DROP MATERIALIZED VIEW IF EXISTS order_facts");
         await query("DROP VIEW IF EXISTS order_profit");
         await query("DROP VIEW IF EXISTS order_overview");
         for (const sql of VIEW_STATEMENTS) await query(sql);
-        await query(`INSERT INTO sync_state (key, value) VALUES ('view_version', $1::jsonb)
-          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [JSON.stringify(VIEW_VERSION)]);
+        await setState("view_version", VIEW_VERSION);
+        await setState("facts_refreshed_at", { at: new Date().toISOString() });
       }
+      await setState("schema_version", SCHEMA_VERSION);
     })().catch((e) => { global.__kachumberSchema = undefined; throw e; });
   }
   return global.__kachumberSchema;

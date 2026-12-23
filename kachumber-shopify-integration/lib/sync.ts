@@ -1,6 +1,6 @@
-import { ensureSchema, logSync, getState, query } from "./db";
+import { ensureSchema, logSync, getState, query, refreshFacts } from "./db";
 import { syncShopifyOrders } from "./shopify";
-import { syncUniteeActive, syncUniteeSweep, syncUniteeTickets, syncUniteeWallet } from "./unitee";
+import { syncUniteeActive, syncUniteeSweep, syncUniteeTickets, syncUniteeWallet, ORDER_FIELDS_VERSION } from "./unitee";
 
 type StepResult = { ok: boolean; complete: boolean; detail: unknown };
 type Step = { name: string; run: (deadline: number) => Promise<{ complete: boolean }>; due?: () => Promise<boolean> };
@@ -13,7 +13,8 @@ const FULL_PASS_EVERY_HOURS = 20;
 async function fullPassDue() {
   const inProgress = await getState<{ cursor: string | null }>("unitee_sweep");
   if (inProgress?.cursor) return true;
-  const last = await getState<{ at: string }>("unitee_sweep_last_complete");
+  const last = await getState<{ at: string; fieldsVersion?: number }>("unitee_sweep_last_complete");
+  if ((last?.fieldsVersion ?? 1) < ORDER_FIELDS_VERSION) return true; // new fields to fill in on old orders
   return !last?.at || Date.now() - new Date(last.at).getTime() > FULL_PASS_EVERY_HOURS * 3_600_000;
 }
 
@@ -67,6 +68,15 @@ export async function runSync(budgetMs = 50_000) {
         results[step.name] = { ok: false, complete: false, detail: message };
         await logSync(step.name, started, false, { error: message }).catch(() => {});
       }
+    }
+    // The pages read saved copies of the order data; bring them up to date.
+    const started = new Date();
+    try {
+      await refreshFacts();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      results.refresh = { ok: false, complete: true, detail: message };
+      await logSync("refresh", started, false, { error: message }).catch(() => {});
     }
     const more = Object.values(results).some((r) => r.ok && !r.complete);
     const ok = Object.values(results).every((r) => r.ok);

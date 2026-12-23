@@ -168,16 +168,26 @@ export async function syncUniteeActive(deadline: Deadline) {
   return { counts, refreshed, complete: delayed.complete && queue.length === 0 };
 }
 
+/**
+ * Bump when mapOrder starts saving something new about every order; the next
+ * sync then re-reads all orders once so old orders get it too.
+ * 2: product name, Shopify product, selling price and Unitee cost per item.
+ */
+export const ORDER_FIELDS_VERSION = 2;
+
+type SweepState = { cursor: string | null; pages: number; startedAt: string; fieldsVersion?: number };
+
 /** Walks every Unitee order, 200 at a time, resuming where the last run stopped. */
 export async function syncUniteeSweep(deadline: Deadline) {
-  const state = (await getState<{ cursor: string | null; pages: number; startedAt: string }>("unitee_sweep"))
-    ?? { cursor: null, pages: 0, startedAt: new Date().toISOString() };
+  const saved = await getState<SweepState>("unitee_sweep");
+  // A pass that starts now reads everything with the current mapOrder.
+  const state: SweepState = saved?.cursor ? saved : { cursor: null, pages: 0, startedAt: new Date().toISOString(), fieldsVersion: ORDER_FIELDS_VERSION };
   const r = await fetchTab("all", deadline, state.cursor);
   if (r.complete) {
     await setState("unitee_sweep", { cursor: null, pages: 0, startedAt: new Date().toISOString() });
-    await setState("unitee_sweep_last_complete", { at: new Date().toISOString(), pages: state.pages + r.pages });
+    await setState("unitee_sweep_last_complete", { at: new Date().toISOString(), pages: state.pages + r.pages, fieldsVersion: state.fieldsVersion ?? 1 });
   } else {
-    await setState("unitee_sweep", { cursor: r.cursor, pages: state.pages + r.pages, startedAt: state.startedAt });
+    await setState("unitee_sweep", { ...state, cursor: r.cursor, pages: state.pages + r.pages });
   }
   return { saved: r.ids.length, pagesSoFar: state.pages + r.pages, complete: r.complete };
 }

@@ -34,7 +34,7 @@ export default async function FinancePage({ searchParams = {} }: { searchParams?
   const term = searchTerm(q);
   if (term) { args.push(term); const i = args.length; where.push(`(w.raw_type ILIKE $${i} OR w.order_id ILIKE $${i} OR o.order_name ILIKE $${i})`); }
   const whereSql = where.join(" AND ");
-  const from = "FROM unitee_wallet_lines w LEFT JOIN order_overview o ON o.order_id = w.order_id";
+  const from = "FROM unitee_wallet_lines w LEFT JOIN order_facts o ON o.order_id = w.order_id";
 
   let totals: Totals | null = null;
   let byPay: ByPay[] = [];
@@ -51,10 +51,10 @@ export default async function FinancePage({ searchParams = {} }: { searchParams?
           SUM(profit) FILTER (WHERE ${settled}) AS profit,
           SUM(cod_pending) FILTER (WHERE NOT is_exchange AND order_date >= $1) AS cod_pending,
           COUNT(*) FILTER (WHERE ${settled} AND NOT cost_from_wallet)::int AS est_cost
-        FROM order_profit`, [range.since]),
+        FROM order_facts`, [range.since]),
       query<ByPay>(`SELECT payment_method, COUNT(*)::int AS settled, SUM(revenue) AS revenue,
           SUM(fulfilment_cost + return_cost - credits) AS cost, SUM(profit) AS profit
-        FROM order_profit WHERE ${settled} GROUP BY 1 ORDER BY 2 DESC`, [range.since]),
+        FROM order_facts WHERE ${settled} GROUP BY 1 ORDER BY 2 DESC`, [range.since]),
       query<Line>(`SELECT w.txn_id, w.line_no, w.kind, w.occurred_at, w.raw_type, w.amount_signed, w.order_id, o.order_name
         ${from} WHERE ${whereSql} ORDER BY w.occurred_at DESC NULLS LAST, w.txn_id, w.line_no
         LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, args),

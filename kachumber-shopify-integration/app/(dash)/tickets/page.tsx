@@ -43,7 +43,7 @@ export default async function TicketsPage({ searchParams = {} }: { searchParams?
     where.push(`(t.ticket_id ILIKE $${i} OR t.order_ref ILIKE $${i} OR o.order_name ILIKE $${i} OR t.summary ILIKE $${i} OR t.expected_resolution ILIKE $${i})`);
   }
   const whereSql = where.join(" AND ");
-  const from = "FROM unitee_tickets t LEFT JOIN order_overview o ON o.order_id = t.order_ref";
+  const from = "FROM unitee_tickets t LEFT JOIN order_facts o ON o.order_id = t.order_ref";
 
   let rows: Row[] = [];
   let total = 0;
