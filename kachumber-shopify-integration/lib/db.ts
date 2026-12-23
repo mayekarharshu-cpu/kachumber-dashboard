@@ -156,9 +156,9 @@ export const SCHEMA_STATEMENTS = [
 
 // Bump SCHEMA_VERSION on any change below. Until then a cold start costs one
 // query instead of ~30 (each a round trip to the database).
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 // Bump when the views below change; they are then dropped and recreated once.
-export const VIEW_VERSION = 6;
+export const VIEW_VERSION = 7;
 export const VIEW_STATEMENTS = [
   // One row per order across both systems, with stage, delay and profit.
   // Profit rules (documented in README_UNITEE_SYNC.md):
@@ -269,7 +269,7 @@ export const VIEW_STATEMENTS = [
       o.revenue AS order_revenue, o.fulfilment_cost + o.return_cost - o.credits AS order_cost,
       x.n AS line_no,
       NULLIF(x.i->>'sku', '') AS sku,
-      NULLIF(x.i->>'size', '') AS size,
+      UPPER(COALESCE(NULLIF(x.i->>'size', ''), substring(x.i->>'sku' from '(?i)-(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|5XL)$'))) AS size,
       NULLIF(x.i->>'name', '') AS product_name,
       NULLIF(x.i->>'product_id', '') AS shopify_product_id,
       GREATEST(COALESCE((x.i->>'units')::numeric, 1), 1) AS units,
@@ -320,6 +320,13 @@ export async function ensureSchema() {
       // Fast path: the database is already on this version.
       const ready = await query<{ value: number }>("SELECT value FROM sync_state WHERE key = 'schema_version'").catch(() => null);
       if (Number(ready?.rows[0]?.value) === SCHEMA_VERSION) return;
+
+      // A pull request's preview link may share the live database. Upgrading it from a preview
+      // would break the live site (its older code can't drop views the new ones depend on), so
+      // only the live site upgrades it, right after the merge.
+      if (process.env.VERCEL_ENV === "preview") {
+        throw new Error("This preview uses the live database and doesn't upgrade it. The new pages work on the live site after the merge.");
+      }
 
       for (const sql of SCHEMA_STATEMENTS) await query(sql);
       const v = await query<{ value: number }>("SELECT value FROM sync_state WHERE key = 'view_version'");

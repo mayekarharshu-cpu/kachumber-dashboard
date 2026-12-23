@@ -131,12 +131,17 @@ Lists show 50 rows per page. Filters live in the address bar, so a filtered view
 - **What a product is**: one Shopify product with all its sizes and variants, named exactly as in the store. Unitee copies Shopify's line-item name onto each order item ("WHITE BRAT OVERSIZED TEE - M"); the variant after the last " - " is dropped. Unitee's own `productName` is the blank garment ("Black Oversized T-shirt"), so it is never used for names. Items are grouped by the Shopify product ID Unitee stores with each design; an item without it joins the product that has the same SKU.
 - **Per piece** (the default view): store selling price; Unitee's blank and print price; Unitee's making cost per piece (blank + print + neck label/packaging); shipping & returns per piece (everything else Unitee charged: shipping, RTO/return fees, minus credit notes, spread over settled pieces); money collected per settled piece (COD orders that come back bring in ₹0); profit per piece and margin.
 - **Totals view**: units, orders, revenue, Unitee cost, profit, margin and RTO + return rate.
+- **One product** (`/products/item`, click a product name or pick it from the list): pieces sold and in how many orders, revenue, profit, margin and RTO rate; one piece's price, blank, print, making cost, shipping & returns and profit; where the pieces are now (delivered, in transit, RTO…); sales by size; by month; and every order with that product. Filter by date and COD/prepaid.
 - Each order's real revenue (as on the Finance page) is split between its products by selling price, and its real Unitee cost by Unitee's per-item cost. So the products always add up to the Finance totals. Margin needs 3+ settled pieces; "best sellers" are the 10 products with the most units sold in the period.
 - Unitee only started sending these per-item fields to the dashboard with this version. The first sync after it is deployed re-reads every Unitee order once (about 70 requests spread over a few runs), so older orders get them too.
 
 ## Downloading data (for Excel or ChatGPT)
 
 Orders and Products have a **Download CSV** link. It downloads exactly what the page shows with its current filters (all pages, not just the first 50 rows). The files hold order numbers, stages, amounts and product names: no customer names, phones or addresses (the dashboard never stores those). The dashboard itself stays private: there is no public link to the data.
+
+## Preview links share the live database
+
+A pull request's Vercel preview link uses the same environment variables as the live site, so it may point at the live database. A preview never upgrades the database (it shows a database error instead when the pull request needs an upgrade): only the live site does that, right after the merge. Otherwise the live site's older code would stop working.
 
 ## Speed
 

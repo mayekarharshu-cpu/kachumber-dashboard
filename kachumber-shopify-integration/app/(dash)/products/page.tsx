@@ -1,6 +1,7 @@
 import { query } from "@/lib/db";
 import { n, inr, count, pct, pickPage, PAYMENTS, PAGE_SIZE, type Params } from "@/lib/format";
 import { productsFilter, PRODUCT_SORTS, PRODUCT_AGG } from "@/lib/filters";
+import { productHref } from "@/lib/product-detail";
 import { prepare, PageHeader, Pager, Select, SearchBox, ErrorNotice, errText, withParams } from "../../ui";
 import FilterBar from "../../filter-bar";
 
@@ -36,8 +37,9 @@ function shopifyLink(id: string | null) {
 }
 
 function Name({ p }: { p: Product }) {
-  const href = shopifyLink(p.shopify_id);
-  return <>{href ? <a href={href} target="_blank" rel="noreferrer">{p.name}</a> : p.name}
+  const shop = shopifyLink(p.shopify_id);
+  return <><a href={productHref(p.product_key)} className="productLink">{p.name}</a>
+    {shop && <a href={shop} target="_blank" rel="noreferrer" className="shopLink" title="Open in Shopify" aria-label={`Open ${p.name} in Shopify`}>↗</a>}
     {p.skus && p.skus !== p.name && <span className="muted sku">{p.skus.length > 70 ? p.skus.slice(0, 70) + "…" : p.skus}</span>}</>;
 }
 
@@ -149,6 +151,6 @@ export default async function ProductsPage({ searchParams = {} }: { searchParams
     </tbody></table></div>}
     <Pager path="/products" params={params} page={page} total={total} />
     {view === "piece" && <p className="muted"><b>Per piece:</b> selling price is the store price; blank, print and making cost are what Unitee charges to make one (making cost also includes neck label and packaging). Shipping &amp; returns = the rest of what Unitee charged (shipping, RTO and return fees, minus credit notes) spread over every settled piece. Collected = money actually received per settled piece: a COD order that comes back brings in ₹0, so it is below the selling price when there are returns. Profit = collected − total cost.</p>}
-    <p className="muted">Each order&apos;s real revenue and Unitee cost (wallet charge, RTO/return fees, credit notes) is split between its products by selling price and Unitee&apos;s per-item cost, so the products add up to the Finance totals. Units and orders leave out cancelled orders. Margin needs 3+ settled units and the return rate 5+ delivered or returned units; otherwise it shows —. A product is one Shopify product with all its sizes and variants, named as in the store; the small text under it is Unitee&apos;s SKU.</p>
+    <p className="muted">Each order&apos;s real revenue and Unitee cost (wallet charge, RTO/return fees, credit notes) is split between its products by selling price and Unitee&apos;s per-item cost, so the products add up to the Finance totals. Units and orders leave out cancelled orders. Margin needs 3+ settled units and the return rate 5+ delivered or returned units; otherwise it shows —. A product is one Shopify product with all its sizes and variants, named as in the store; the small text under it is Unitee&apos;s SKU. Click a product to see it on its own: pieces sold, revenue, profit, margin, sizes, months and its orders.</p>
   </>;
 }
