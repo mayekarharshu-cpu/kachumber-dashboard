@@ -6,7 +6,9 @@ type Step = { ok: boolean; complete: boolean; detail: unknown };
 type SyncResponse = { ok: boolean; more: boolean; busy?: boolean; results: Record<string, Step>; error?: string };
 
 const MAX_ROUNDS = 40; // ~12k Unitee orders at 200 per page needs a few rounds the first time
-const AUTO_SYNC_AFTER_MS = 10 * 60_000; // opening the dashboard syncs if data is older than this
+// The GitHub timer syncs every 30 min, so opening the dashboard only syncs when
+// that timer has fallen behind (a sync while browsing slows the pages down).
+const AUTO_SYNC_AFTER_MS = 45 * 60_000;
 
 export default function SyncButton({ lastSyncAt }: { lastSyncAt: string | null }) {
   const [busy, setBusy] = useState(false);

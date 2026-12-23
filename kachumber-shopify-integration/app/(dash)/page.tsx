@@ -26,7 +26,7 @@ const KPI_SQL = `SELECT
     COUNT(*) FILTER (WHERE stage = 'returned')::int AS returned,
     COUNT(*) FILTER (WHERE stage = 'cancelled')::int AS cancelled,
     COUNT(*) FILTER (WHERE delayed)::int AS delayed
-  FROM order_profit WHERE order_date >= $1 AND order_date < $2 AND NOT is_exchange`;
+  FROM order_facts WHERE order_date >= $1 AND order_date < $2 AND NOT is_exchange`;
 
 /** Change vs the previous period of the same length. `upIsGood` picks the colour; the arrow carries direction. */
 function Delta({ now, before, kind = "pct", upIsGood = true }: { now: number; before: number | null; kind?: "pct" | "pp"; upIsGood?: boolean }) {

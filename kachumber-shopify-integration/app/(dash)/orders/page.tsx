@@ -1,16 +1,11 @@
 import { query } from "@/lib/db";
-import { n, inr, count, day, pickRange, pickPage, searchTerm, STAGE_FILTERS, PAYMENTS, PAGE_SIZE, type Params } from "@/lib/format";
-import { prepare, PageHeader, Stage, Pager, Select, SearchBox, ErrorNotice, errText } from "../../ui";
+import { n, inr, count, day, pickPage, STAGE_FILTERS, PAYMENTS, PAGE_SIZE, type Params } from "@/lib/format";
+import { ordersFilter, ORDER_SORTS as SORTS } from "@/lib/filters";
+import { prepare, PageHeader, Stage, Pager, Select, SearchBox, ErrorNotice, errText, withParams } from "../../ui";
 import FilterBar from "../../filter-bar";
 
 export const dynamic = "force-dynamic";
 
-const SORTS: Record<string, { label: string; sql: string }> = {
-  newest: { label: "Newest first", sql: "order_date DESC NULLS LAST, order_id" },
-  oldest: { label: "Oldest first", sql: "order_date ASC NULLS LAST, order_id" },
-  value: { label: "Highest value", sql: "gross DESC, order_date DESC" },
-  profit: { label: "Lowest profit (settled)", sql: "CASE WHEN settled AND in_unitee THEN profit END ASC NULLS LAST, order_date DESC" }
-};
 const RANGE_OPTIONS: Record<string, string> = { "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", all: "All time" };
 
 type Row = {
@@ -21,22 +16,8 @@ type Row = {
 
 export default async function OrdersPage({ searchParams = {} }: { searchParams?: Params }) {
   await prepare();
-  const range = pickRange(searchParams.range, "30d");
-  const stage = searchParams.stage && STAGE_FILTERS[searchParams.stage] ? searchParams.stage : "all";
-  const pay = searchParams.pay && PAYMENTS[searchParams.pay] ? searchParams.pay : "all";
-  const sort = searchParams.sort && SORTS[searchParams.sort] ? searchParams.sort : "newest";
-  const q = (searchParams.q ?? "").trim();
+  const { range, stage, pay, sort, q, params, whereSql, args, orderBy, hasFilters } = ordersFilter(searchParams);
   const page = pickPage(searchParams.page);
-  const params: Params = { range: range.key === "30d" ? undefined : range.key, stage: stage === "all" ? undefined : stage,
-    pay: pay === "all" ? undefined : pay, sort: sort === "newest" ? undefined : sort, q: q || undefined };
-
-  const where = ["NOT is_exchange", "order_date >= $1"];
-  const args: unknown[] = [range.since];
-  if (STAGE_FILTERS[stage].sql) where.push(`(${STAGE_FILTERS[stage].sql})`);
-  if (pay !== "all") { args.push(pay); where.push(`payment_method = $${args.length}`); }
-  const term = searchTerm(q);
-  if (term) { args.push(term); const i = args.length; where.push(`(order_name ILIKE $${i} OR order_id ILIKE $${i} OR awb ILIKE $${i})`); }
-  const whereSql = where.join(" AND ");
 
   let rows: Row[] = [];
   let summary = { total: 0, value: 0, profit: 0, settled: 0 };
@@ -45,20 +26,19 @@ export default async function OrdersPage({ searchParams = {} }: { searchParams?:
     const [r, s] = await Promise.all([
       query<Row>(`SELECT order_id, order_name, order_date, payment_method, stage, gross, fulfilment_cost, return_cost, credits,
           profit, settled, in_unitee, cost_from_wallet, delayed, delay_reason, tracking_status, awb
-        FROM order_profit WHERE ${whereSql} ORDER BY ${SORTS[sort].sql}
+        FROM order_facts WHERE ${whereSql} ORDER BY ${orderBy}
         LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`, args),
       query<{ total: number; value: string; profit: string; settled: number }>(`SELECT COUNT(*)::int AS total,
           COALESCE(SUM(gross) FILTER (WHERE stage <> 'cancelled'), 0) AS value,
           COALESCE(SUM(profit) FILTER (WHERE settled AND in_unitee), 0) AS profit,
           COUNT(*) FILTER (WHERE settled AND in_unitee)::int AS settled
-        FROM order_profit WHERE ${whereSql}`, args)
+        FROM order_facts WHERE ${whereSql}`, args)
     ]);
     rows = r.rows;
     const t = s.rows[0];
     summary = { total: n(t?.total), value: n(t?.value), profit: n(t?.profit), settled: n(t?.settled) };
   } catch (e) { error = errText(e); }
 
-  const hasFilters = stage !== "all" || pay !== "all" || !!q || range.key !== "30d" || sort !== "newest";
 
   return <>
     <PageHeader title="Orders" kicker="Every Shopify + Unitee order · search, filter and profit" />
@@ -75,6 +55,7 @@ export default async function OrdersPage({ searchParams = {} }: { searchParams?:
       <span><b>{count(summary.total)}</b> orders</span>
       <span><b>{inr(summary.value)}</b> order value</span>
       <span><b>{inr(summary.profit)}</b> profit on {count(summary.settled)} settled</span>
+      {summary.total > 0 && <a className="csvLink" href={withParams("/orders/export", params, {})} download>Download CSV ↓</a>}
     </div>
 
     <div className="tableWrap"><table><thead><tr>

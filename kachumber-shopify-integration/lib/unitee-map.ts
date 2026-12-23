@@ -26,7 +26,7 @@ export type UniteeOrderRow = {
   total: number | null;
   unitee_total_price: number | null;
   unitee_shipping: number | null;
-  items: { sku: string | null; size: string | null; units: number }[];
+  items: UniteeItem[];
   units: number;
   pickup_pending_reason: string | null;
   shipping_failed_reason: string | null;
@@ -63,6 +63,29 @@ export type WalletLine = {
   occurred_at: string | null;
   raw_type: string;
 };
+
+/**
+ * One product line of a Unitee order. `name` is the store's product title and
+ * `product_id` the Shopify product, which is how products are grouped. `price`
+ * is the store's selling price per unit;
+ * `cost` is what Unitee charges per unit (blank + print, or the cheaper
+ * re-pack price when it reuses RTO stock). Both are only used to split an
+ * order's real revenue and wallet cost between its products.
+ */
+export type UniteeItem = {
+  sku: string | null; size: string | null; units: number;
+  name: string | null; product_id: string | null; price: number | null; cost: number | null;
+  /** Unitee's price for the blank garment and for printing it (per unit). */
+  blank: number | null; print: number | null;
+};
+
+/** "WHITE BRAT OVERSIZED TEE - M" -> "WHITE BRAT OVERSIZED TEE"; "VEERE TEE - black / Oversized / L" -> "VEERE TEE". */
+export function productTitle(v: unknown): string | null {
+  const s = str(v, 200);
+  if (!s) return null;
+  const cut = s.lastIndexOf(" - ");
+  return (cut > 0 ? s.slice(0, cut) : s).trim().slice(0, 160) || null;
+}
 
 export function num(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -132,11 +155,28 @@ function latestScan(o: Raw): { status: string | null; location: string | null; a
 export function mapOrder(o: Raw): UniteeOrderRow | null {
   const id = str(o.id ?? o.order_id ?? o.unitee_id, 64);
   if (!id) return null;
-  const items = (Array.isArray(o.order_items) ? o.order_items : []).map((i: Raw) => ({
-    sku: str(i?.sku, 120),
-    size: str(i?.size ?? i?.selectedSize, 20),
-    units: Number(i?.units ?? i?.quantity ?? 1) || 1
-  }));
+  const items: UniteeItem[] = (Array.isArray(o.order_items) ? o.order_items : []).map((i: Raw) => {
+    const d: Raw = i?.design && typeof i.design === "object" ? i.design : {};
+    const units = Math.max(1, Math.min(999, Math.round(Number(i?.units ?? i?.quantity ?? 1) || 1)));
+    const price = num(i?.selling_price) ?? num(d.sellingPrice);
+    const cost = num(i?.itemTotalPrice) ?? num(d.totalPrice);
+    return {
+      sku: str(i?.sku, 120),
+      size: str(i?.size ?? i?.selectedSize, 20),
+      units,
+      // The store's product title: Unitee copies Shopify's line-item name ("WHITE BRAT OVERSIZED
+      // TEE - M"); the variant after the last " - " is dropped. productName (item or design) is
+      // the blank tee ("Black Oversized T-shirt"), so it is never used; designName is Unitee's
+      // own label for the artwork and only a fallback.
+      name: productTitle(i?.name) ?? str(d.designName, 160),
+      // Shopify's product (one per design). Unitee's own productId is the blank tee, so it isn't used.
+      product_id: str(d.shopifyProductId, 80)?.replace(/^gid:\/\/shopify\/Product\//, "") ?? null,
+      price: price !== null && price >= 0 ? price : null,
+      cost: cost !== null && cost >= 0 ? cost : null,
+      blank: num(d.baseCost ?? d.productBaseCost),
+      print: num(d.PrintCost)
+    };
+  });
   const scan = latestScan(o);
   const root = rootOrderId(id);
   return {

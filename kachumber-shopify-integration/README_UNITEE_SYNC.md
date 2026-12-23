@@ -119,8 +119,33 @@ dashboard totals leave out, so all-time delivered/RTO counts are higher than Uni
 | Overview `/` | Headline numbers, order status ring, fulfilment, pending actions | Date range. Every status row and action opens the matching filtered Orders list. |
 | Orders `/orders` | Every order with its Unitee stage, cost and profit | Order number, AWB or Unitee ID; stage (incl. delayed, unfulfilled, shipped); COD/prepaid; date; sort (incl. lowest profit) |
 | Operations `/operations` | Delayed, NDR and lost orders, oldest first | Search (incl. courier hub); problem type; payment; date; click a "Why" reason to filter by it |
+| Products `/products` | Best seller, best seller with the highest / lowest margin, most returned; every product per piece (price, blank, print, making cost, shipping & returns, profit, margin) or in totals | Product name or SKU; sort (most sold, revenue, profit, margin high/low, most returned); COD/prepaid; date |
 | Tickets `/tickets` | Unitee tickets (open by default) and a per-category summary | Ticket ID, order number or text; status; category; date |
 | Finance `/finance` | Profit cards, COD vs prepaid profit, Unitee wallet entries | Date range; wallet entry type; search entry text or order |
 | Sync status `/sync` | Last run of each sync step, recent errors, how syncing works | — |
 
 Lists show 50 rows per page. Filters live in the address bar, so a filtered view can be bookmarked or shared with someone who is logged in.
+
+### Product numbers
+
+- **What a product is**: one Shopify product with all its sizes and variants, named exactly as in the store. Unitee copies Shopify's line-item name onto each order item ("WHITE BRAT OVERSIZED TEE - M"); the variant after the last " - " is dropped. Unitee's own `productName` is the blank garment ("Black Oversized T-shirt"), so it is never used for names. Items are grouped by the Shopify product ID Unitee stores with each design; an item without it joins the product that has the same SKU.
+- **Per piece** (the default view): store selling price; Unitee's blank and print price; Unitee's making cost per piece (blank + print + neck label/packaging); shipping & returns per piece (everything else Unitee charged: shipping, RTO/return fees, minus credit notes, spread over settled pieces); money collected per settled piece (COD orders that come back bring in ₹0); profit per piece and margin.
+- **Totals view**: units, orders, revenue, Unitee cost, profit, margin and RTO + return rate.
+- **One product** (`/products/item`, click a product name or pick it from the list): pieces sold and in how many orders, revenue, profit, margin and RTO rate; one piece's price, blank, print, making cost, shipping & returns and profit; where the pieces are now (delivered, in transit, RTO…); sales by size; by month; and every order with that product. Filter by date and COD/prepaid.
+- Each order's real revenue (as on the Finance page) is split between its products by selling price, and its real Unitee cost by Unitee's per-item cost. So the products always add up to the Finance totals. Margin needs 3+ settled pieces; "best sellers" are the 10 products with the most units sold in the period.
+- Unitee only started sending these per-item fields to the dashboard with this version. The first sync after it is deployed re-reads every Unitee order once (about 70 requests spread over a few runs), so older orders get them too.
+
+## Downloading data (for Excel or ChatGPT)
+
+Orders and Products have a **Download CSV** link. It downloads exactly what the page shows with its current filters (all pages, not just the first 50 rows). The files hold order numbers, stages, amounts and product names: no customer names, phones or addresses (the dashboard never stores those). The dashboard itself stays private: there is no public link to the data.
+
+## Preview links share the live database
+
+A pull request's Vercel preview link uses the same environment variables as the live site, so it may point at the live database. A preview never upgrades the database (it shows a database error instead when the pull request needs an upgrade): only the live site does that, right after the merge. Otherwise the live site's older code would stop working.
+
+## Speed
+
+- Pages read saved copies of the order and product tables (`order_facts`, `product_lines`), rebuilt after every sync, instead of recomputing the join of all ~14k orders on every page view.
+- A fresh server start checks the database version with one query instead of ~30.
+- Opening the dashboard only starts a sync when the 30-minute timer has fallen behind (data over 45 min old).
+- **Server region**: Vercel runs the server code in Washington, USA (`iad1`) unless told otherwise. The *Sync status* page shows where the server and the database are and how long one database round trip takes. If they're in different places, set Vercel → Project → Settings → Functions → **Function Region** to the region closest to the database (e.g. Mumbai `bom1` for Neon `ap-south-1`, Singapore `sin1` for `ap-southeast-1`), then redeploy.

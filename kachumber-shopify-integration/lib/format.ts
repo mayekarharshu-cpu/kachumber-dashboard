@@ -70,3 +70,14 @@ export function searchTerm(value: string | undefined) {
 }
 
 export type Params = Record<string, string | undefined>;
+
+/** Where the server code runs and where the database is (for the Sync page and /api/health). */
+export function regions() {
+  let db: string | null = null;
+  try {
+    const host = new URL(process.env.DATABASE_URL ?? "").hostname;
+    const m = host.match(/\.([a-z0-9-]+)\.(aws|azure)\.neon\.tech$/);
+    db = m ? `${m[2]} ${m[1]}` : /^(localhost|127\.0\.0\.1)$/.test(host) ? "local" : null;
+  } catch { /* not configured */ }
+  return { server: process.env.VERCEL_REGION ?? "local", database: db };
+}
