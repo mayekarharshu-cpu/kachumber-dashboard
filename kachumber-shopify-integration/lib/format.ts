@@ -11,6 +11,7 @@ export const day = (v: string | null) => v ? new Date(v).toLocaleDateString("en-
 export const ageDays = (v: string | null) => v ? Math.floor((Date.now() - new Date(v).getTime()) / 86_400_000) : null;
 
 export const RANGES: Record<string, { label: string; days: number | null }> = {
+  today: { label: "Today", days: null },
   "7d": { label: "7 days", days: 7 },
   "30d": { label: "30 days", days: 30 },
   "90d": { label: "90 days", days: 90 },
@@ -18,10 +19,15 @@ export const RANGES: Record<string, { label: string; days: number | null }> = {
   all: { label: "All time", days: null }
 };
 
-export function pickRange(value: string | undefined, fallback: string, allowed = ["7d", "30d", "90d", "all"]) {
+/** Midnight today in India (the store's day), as an ISO time. */
+export function istMidnight(now = new Date()) {
+  return new Date(`${now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}T00:00:00+05:30`).toISOString();
+}
+
+export function pickRange(value: string | undefined, fallback: string, allowed = ["today", "7d", "30d", "90d", "all"]) {
   const key = value && allowed.includes(value) ? value : fallback;
   const r = RANGES[key];
-  const since = r.days ? new Date(Date.now() - r.days * 86_400_000).toISOString() : "1970-01-01T00:00:00Z";
+  const since = key === "today" ? istMidnight() : r.days ? new Date(Date.now() - r.days * 86_400_000).toISOString() : "1970-01-01T00:00:00Z";
   return { key, label: r.label, days: r.days, since };
 }
 
@@ -32,7 +38,7 @@ export const STAGES: Record<string, { label: string; tone: string }> = {
   rto: { label: "RTO", tone: "serious" },
   returned: { label: "Returned", tone: "serious" },
   lost: { label: "Lost", tone: "critical" },
-  pending: { label: "Not shipped", tone: "grey1" },
+  pending: { label: "Pickup pending", tone: "grey1" },
   not_in_unitee: { label: "Not in Unitee", tone: "grey2" },
   unknown: { label: "No status", tone: "grey3" },
   cancelled: { label: "Cancelled", tone: "grey4" }
@@ -42,8 +48,8 @@ export const STAGES: Record<string, { label: string; tone: string }> = {
 export const STAGE_FILTERS: Record<string, { label: string; sql: string | null }> = {
   all: { label: "All stages", sql: null },
   delayed: { label: "Delayed", sql: "delayed" },
-  unfulfilled: { label: "Unfulfilled (not shipped + not in Unitee)", sql: "stage IN ('pending','not_in_unitee')" },
-  pending: { label: "Not shipped / not picked up", sql: "stage = 'pending'" },
+  unfulfilled: { label: "Unfulfilled (pickup pending + not in Unitee)", sql: "stage IN ('pending','not_in_unitee')" },
+  pending: { label: "Pickup pending (not picked up)", sql: "stage = 'pending'" },
   not_in_unitee: { label: "Not in Unitee", sql: "stage = 'not_in_unitee'" },
   shipped: { label: "Shipped (all)", sql: "stage IN ('in_transit','ndr','lost','delivered','rto','returned')" },
   in_transit: { label: "In transit", sql: "stage = 'in_transit'" },

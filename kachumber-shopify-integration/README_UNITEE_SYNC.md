@@ -128,7 +128,9 @@ Lists show 50 rows per page. Filters live in the address bar, so a filtered view
 
 ### Product numbers
 
-- **What a product is**: one Shopify product with all its sizes and variants, named exactly as in the store. Unitee copies Shopify's line-item name onto each order item ("WHITE BRAT OVERSIZED TEE - M"); the variant after the last " - " is dropped. Unitee's own `productName` is the blank garment ("Black Oversized T-shirt"), so it is never used for names. Items are grouped by the Shopify product ID Unitee stores with each design; an item without it joins the product that has the same SKU.
+- **What a product is**: one Shopify product with all its sizes and variants, named exactly as in the store. Unitee copies Shopify's line-item name onto each order item ("WHITE BRAT OVERSIZED TEE - M"); the variant after the last " - " is dropped. Unitee's own `productName` is the blank garment ("Black Oversized T-shirt"), so it is never used for names. Items are grouped by the Shopify product ID Unitee stores with each design; an item without it joins the product that has the same SKU or the same name.
+- **Where a name comes from**, first match wins: Unitee's copy of the store title; the Shopify order's own line (same order and SKU, or the order's only line); any Shopify line with that SKU; Unitee's artwork name. The Shopify sync saves each order's lines (title, SKU, quantity), so orders saved before Unitee's item names were read still get the store's name. With only `read_orders`, Shopify lines cover the last 60 days; older orders borrow the name from newer ones with the same SKU. A product with no name anywhere shows as "Unitee SKU …".
+- **Re-reads after an update**: when the sync starts reading new fields, Shopify's last 60 days and every Unitee order are read again once. A Unitee pass that an older version had started is restarted, so the new fields arrive in one pass.
 - **Per piece** (the default view): store selling price; Unitee's blank and print price; Unitee's making cost per piece (blank + print + neck label/packaging); shipping & returns per piece (everything else Unitee charged: shipping, RTO/return fees, minus credit notes, spread over settled pieces); money collected per settled piece (COD orders that come back bring in ₹0); profit per piece and margin.
 - **Totals view**: units, orders, revenue, Unitee cost, profit, margin and RTO + return rate.
 - **One product** (`/products/item`, click a product name or pick it from the list): pieces sold and in how many orders, revenue, profit, margin and RTO rate; one piece's price, blank, print, making cost, shipping & returns and profit; where the pieces are now (delivered, in transit, RTO…); sales by size; by month; and every order with that product. Filter by date and COD/prepaid.
@@ -138,6 +140,18 @@ Lists show 50 rows per page. Filters live in the address bar, so a filtered view
 ## Downloading data (for Excel or ChatGPT)
 
 Orders and Products have a **Download CSV** link. It downloads exactly what the page shows with its current filters (all pages, not just the first 50 rows). The files hold order numbers, stages, amounts and product names: no customer names, phones or addresses (the dashboard never stores those). The dashboard itself stays private: there is no public link to the data.
+
+## Pickup pending
+
+`/pickup` lists exactly the orders on Unitee's pending list (no courier pickup yet), from every date unless a date is picked: Shopify order number (links to the order in Shopify), Unitee order ID (the long number Unitee shows, also Shopify's own order ID), order date and age, payment, value, products, AWB, courier, Unitee's pickup deadline (late ones flagged) and the reason. Chips filter by deadline passed / due today / no courier yet, and there is a CSV download.
+
+Orders Unitee still marks "Pickup Pending" but has taken off its pending list (frozen for weeks, deadline long gone) are not in that list: they show as "No status" elsewhere and under **Dropped from Unitee's list** on this page, for tickets or cancelling.
+
+A pending order counts as delayed once Unitee's pickup deadline passes or after 3 days; its reason reads "Pickup deadline passed", "Waiting for courier pickup" (AWB assigned) or "Not shipped yet".
+
+## Server region
+
+`vercel.json` runs the server code in Singapore (`sin1`), next to the Neon database (`aws ap-southeast-1`). From Washington (`iad1`) every database round trip took ~225 ms, which made pages slow and made syncs run out of time before rebuilding the figures. If the database ever moves, change `regions` to the Vercel region closest to it.
 
 ## Preview links share the live database
 

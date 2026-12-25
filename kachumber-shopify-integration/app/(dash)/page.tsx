@@ -49,14 +49,19 @@ export default async function Overview({ searchParams = {} }: { searchParams?: P
   let kpi: Kpi | null = null;
   let prev: Prev | null = null;
   let openTickets = 0;
+  let pickup = { total: 0, overdue: 0 };
   let error = "";
   try {
-    const [k, p, t] = await Promise.all([
+    const [k, p, t, pk] = await Promise.all([
       query<Kpi>(KPI_SQL, [range.since, until]),
       prevSince ? query<Prev>(KPI_SQL, [prevSince, range.since]) : Promise.resolve({ rows: [] as Prev[] }),
-      query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM unitee_tickets WHERE LOWER(COALESCE(status, '')) NOT IN ('resolved', 'closed')`)
+      query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM unitee_tickets WHERE LOWER(COALESCE(status, '')) NOT IN ('resolved', 'closed')`),
+      // Every pickup-pending order, whatever the period: the same list as the Pickup pending page.
+      query<{ total: number; overdue: number }>(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE pickup_deadline < NOW())::int AS overdue
+        FROM order_facts WHERE stage = 'pending'`)
     ]);
     kpi = k.rows[0] ?? null; prev = p.rows[0] ?? null; openTickets = n(t.rows[0]?.c);
+    pickup = { total: n(pk.rows[0]?.total), overdue: n(pk.rows[0]?.overdue) };
   } catch (e) { error = errText(e); }
 
   const shipped = n(kpi?.in_transit) + n(kpi?.ndr) + n(kpi?.lost) + n(kpi?.delivered) + n(kpi?.rto) + n(kpi?.returned);
@@ -76,7 +81,7 @@ export default async function Overview({ searchParams = {} }: { searchParams?: P
     { key: "ndr", label: "NDR (delivery failed)", count: n(kpi?.ndr), tone: "warning", href: orders("ndr") },
     { key: "rto", label: "RTO + returns", count: n(kpi?.rto) + n(kpi?.returned), tone: "serious", href: orders("rto") },
     { key: "lost", label: "Lost", count: n(kpi?.lost), tone: "critical", href: orders("lost") },
-    { key: "pending", label: "Not picked up", count: n(kpi?.pending), tone: "grey1", href: orders("pending") },
+    { key: "pending", label: "Pickup pending", count: n(kpi?.pending), tone: "grey1", href: orders("pending") },
     { key: "not_in_unitee", label: "Not in Unitee", count: n(kpi?.not_in_unitee), tone: "grey2", href: orders("not_in_unitee") },
     { key: "unknown", label: "No status", count: n(kpi?.unknown), tone: "grey3", href: orders("unknown") },
     { key: "cancelled", label: "Cancelled", count: n(kpi?.cancelled), tone: "grey4", href: orders("cancelled") }
@@ -86,7 +91,7 @@ export default async function Overview({ searchParams = {} }: { searchParams?: P
     { label: "Delayed orders", count: n(kpi?.delayed), href: orders("delayed"), urgent: true },
     { label: "NDR · delivery failed", count: n(kpi?.ndr), href: orders("ndr"), urgent: true },
     { label: "Lost by courier", count: n(kpi?.lost), href: orders("lost"), urgent: true },
-    { label: "Not picked up (Unitee)", count: n(kpi?.pending), href: orders("pending"), urgent: false },
+    { label: pickup.overdue ? `Pickup pending · ${pickup.overdue} past deadline` : "Pickup pending (all dates)", count: pickup.total, href: "/pickup", urgent: pickup.overdue > 0 },
     { label: "Not in Unitee yet", count: n(kpi?.not_in_unitee), href: orders("not_in_unitee"), urgent: false },
     { label: "Open Unitee tickets", count: openTickets, href: "/tickets", urgent: false }
   ];

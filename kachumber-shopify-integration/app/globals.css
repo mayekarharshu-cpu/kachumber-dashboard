@@ -238,3 +238,6 @@ table.pinFirst th:first-child, table.pinFirst td:first-child { position: sticky;
 .shopLink:hover { color: var(--ink); }
 .crumbs { margin: 16px 0 0; font-size: 14px; }
 .crumbs a { color: var(--ink); font-weight: 600; }
+
+/* Long IDs: tabular digits so they line up and are easy to read out. */
+.mono { font-variant-numeric: tabular-nums; letter-spacing: .01em; white-space: nowrap; }

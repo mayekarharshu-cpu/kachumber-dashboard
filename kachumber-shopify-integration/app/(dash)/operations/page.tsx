@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 const BASE = "(delayed OR stage IN ('ndr','lost'))";
 const STAGE_OPTIONS: Record<string, { label: string; sql: string | null }> = {
   all: { label: "All", sql: null },
-  pending: { label: "Not shipped / not picked up", sql: "stage = 'pending'" },
+  pending: { label: "Pickup pending", sql: "stage = 'pending'" },
   not_in_unitee: { label: "Not in Unitee", sql: "stage = 'not_in_unitee'" },
   in_transit: { label: "Stuck in transit", sql: "stage = 'in_transit'" },
   ndr: { label: "NDR (delivery failed)", sql: "stage = 'ndr'" },

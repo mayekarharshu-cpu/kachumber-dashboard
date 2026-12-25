@@ -97,7 +97,8 @@ const ORDER_COLUMNS: Record<string, string> = {
   tracking_status: "text", stage: "text", awb: "text", courier: "text", shipped_at: "timestamptz",
   last_status_at: "timestamptz", last_scan_status: "text", last_scan_location: "text", sub_total: "numeric",
   total: "numeric", unitee_total_price: "numeric", unitee_shipping: "numeric", items: "jsonb", units: "integer",
-  pickup_pending_reason: "text", shipping_failed_reason: "text", shipping_attempts: "integer", updated_at: "timestamptz"
+  pickup_pending_reason: "text", shipping_failed_reason: "text", shipping_attempts: "integer", updated_at: "timestamptz",
+  pickup_deadline: "timestamptz"
 };
 
 async function saveOrders(raw: any[]) {
@@ -180,8 +181,10 @@ type SweepState = { cursor: string | null; pages: number; startedAt: string; fie
 /** Walks every Unitee order, 200 at a time, resuming where the last run stopped. */
 export async function syncUniteeSweep(deadline: Deadline) {
   const saved = await getState<SweepState>("unitee_sweep");
-  // A pass that starts now reads everything with the current mapOrder.
-  const state: SweepState = saved?.cursor ? saved : { cursor: null, pages: 0, startedAt: new Date().toISOString(), fieldsVersion: ORDER_FIELDS_VERSION };
+  // A pass that starts now reads everything with the current mapOrder. A pass that an older
+  // version started is restarted, so the new fields arrive in one pass instead of two.
+  const current = saved?.cursor && (saved.fieldsVersion ?? 1) >= ORDER_FIELDS_VERSION;
+  const state: SweepState = current ? saved! : { cursor: null, pages: 0, startedAt: new Date().toISOString(), fieldsVersion: ORDER_FIELDS_VERSION };
   const r = await fetchTab("all", deadline, state.cursor);
   if (r.complete) {
     await setState("unitee_sweep", { cursor: null, pages: 0, startedAt: new Date().toISOString() });

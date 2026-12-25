@@ -6,7 +6,7 @@ import FilterBar from "../../filter-bar";
 
 export const dynamic = "force-dynamic";
 
-const RANGE_OPTIONS: Record<string, string> = { "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", all: "All time" };
+const RANGE_OPTIONS: Record<string, string> = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", all: "All time" };
 
 type Row = {
   order_id: string; order_name: string; order_date: string | null; payment_method: string | null; stage: string;
