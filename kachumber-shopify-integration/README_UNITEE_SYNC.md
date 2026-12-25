@@ -141,6 +141,18 @@ Lists show 50 rows per page. Filters live in the address bar, so a filtered view
 
 Orders and Products have a **Download CSV** link. It downloads exactly what the page shows with its current filters (all pages, not just the first 50 rows). The files hold order numbers, stages, amounts and product names: no customer names, phones or addresses (the dashboard never stores those). The dashboard itself stays private: there is no public link to the data.
 
+## Pickup pending
+
+`/pickup` lists exactly the orders on Unitee's pending list (no courier pickup yet), from every date unless a date is picked: Shopify order number (links to the order in Shopify), Unitee order ID (the long number Unitee shows, also Shopify's own order ID), order date and age, payment, value, products, AWB, courier, Unitee's pickup deadline (late ones flagged) and the reason. Chips filter by deadline passed / due today / no courier yet, and there is a CSV download.
+
+Orders Unitee still marks "Pickup Pending" but has taken off its pending list (frozen for weeks, deadline long gone) are not in that list: they show as "No status" elsewhere and under **Dropped from Unitee's list** on this page, for tickets or cancelling.
+
+A pending order counts as delayed once Unitee's pickup deadline passes or after 3 days; its reason reads "Pickup deadline passed", "Waiting for courier pickup" (AWB assigned) or "Not shipped yet".
+
+## Server region
+
+`vercel.json` runs the server code in Singapore (`sin1`), next to the Neon database (`aws ap-southeast-1`). From Washington (`iad1`) every database round trip took ~225 ms, which made pages slow and made syncs run out of time before rebuilding the figures. If the database ever moves, change `regions` to the Vercel region closest to it.
+
 ## Preview links share the live database
 
 A pull request's Vercel preview link uses the same environment variables as the live site, so it may point at the live database. A preview never upgrades the database (it shows a database error instead when the pull request needs an upgrade): only the live site does that, right after the merge. Otherwise the live site's older code would stop working.

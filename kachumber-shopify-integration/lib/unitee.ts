@@ -97,7 +97,8 @@ const ORDER_COLUMNS: Record<string, string> = {
   tracking_status: "text", stage: "text", awb: "text", courier: "text", shipped_at: "timestamptz",
   last_status_at: "timestamptz", last_scan_status: "text", last_scan_location: "text", sub_total: "numeric",
   total: "numeric", unitee_total_price: "numeric", unitee_shipping: "numeric", items: "jsonb", units: "integer",
-  pickup_pending_reason: "text", shipping_failed_reason: "text", shipping_attempts: "integer", updated_at: "timestamptz"
+  pickup_pending_reason: "text", shipping_failed_reason: "text", shipping_attempts: "integer", updated_at: "timestamptz",
+  pickup_deadline: "timestamptz"
 };
 
 async function saveOrders(raw: any[]) {

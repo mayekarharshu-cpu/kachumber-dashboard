@@ -109,6 +109,7 @@ export const SCHEMA_STATEMENTS = [
   `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS parent_order_id TEXT`,
   // Set by the live sync: is this order on Unitee's own "pending" tab right now?
   `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS in_pending_tab BOOLEAN`,
+  `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS pickup_deadline TIMESTAMPTZ`,
   // When the live sync last re-read this order on its own (see syncUniteeActive).
   `ALTER TABLE unitee_orders ADD COLUMN IF NOT EXISTS refreshed_at TIMESTAMPTZ`,
   `CREATE INDEX IF NOT EXISTS unitee_orders_stage_idx ON unitee_orders (stage)`,
@@ -191,7 +192,8 @@ export const VIEW_STATEMENTS = [
       CASE
         WHEN s.cancelled_at IS NOT NULL THEN 'cancelled'
         -- No courier scan and not on Unitee's own pending list: Unitee treats it as dead.
-        WHEN u.stage = 'pending' AND COALESCE(u.tracking_status, '') = '' AND u.in_pending_tab IS FALSE THEN 'unknown'
+        -- Not on Unitee's pending list any more: Unitee has stopped working on it.
+        WHEN u.stage = 'pending' AND u.in_pending_tab IS FALSE THEN 'unknown'
         WHEN u.order_id IS NOT NULL THEN u.stage
         ELSE 'not_in_unitee'
       END AS stage,
@@ -200,6 +202,7 @@ export const VIEW_STATEMENTS = [
       u.tracking_status, u.awb, u.courier, u.shipped_at, u.last_status_at,
       u.last_scan_status, u.last_scan_location, u.units, u.items,
       u.pickup_pending_reason, u.shipping_failed_reason, COALESCE(u.unitee_delayed, FALSE) AS unitee_delayed,
+      u.pickup_deadline, u.in_pending_tab,
       s.financial_status, s.fulfillment_status,
       CASE WHEN u.parent_order_id IS NOT NULL THEN 0 ELSE COALESCE(s.total_price, s.total_amount, u.total, u.sub_total, 0) END AS gross,
       COALESCE(s.total_refunded, 0) AS refunded,
@@ -227,7 +230,7 @@ export const VIEW_STATEMENTS = [
     CASE
       WHEN j.stage = 'lost' THEN TRUE
       WHEN j.stage IN ('pending','in_transit','ndr') AND j.unitee_delayed THEN TRUE
-      WHEN j.stage = 'pending' AND j.order_date < NOW() - INTERVAL '3 days' THEN TRUE
+      WHEN j.stage = 'pending' AND (j.order_date < NOW() - INTERVAL '3 days' OR j.pickup_deadline < NOW()) THEN TRUE
       WHEN j.stage = 'in_transit' AND COALESCE(j.shipped_at, j.order_date) < NOW() - INTERVAL '8 days' THEN TRUE
       WHEN j.stage = 'not_in_unitee' AND j.fulfillment_status IS DISTINCT FROM 'FULFILLED' AND j.order_date < NOW() - INTERVAL '2 days' THEN TRUE
       ELSE FALSE
@@ -240,6 +243,8 @@ export const VIEW_STATEMENTS = [
       CASE
         WHEN f.stage = 'lost' THEN 'Lost by courier'
         WHEN f.stage = 'not_in_unitee' THEN 'Not confirmed in Unitee'
+        WHEN f.stage = 'pending' AND f.pickup_deadline < NOW() THEN 'Pickup deadline passed'
+        WHEN f.stage = 'pending' AND f.awb IS NOT NULL THEN 'Waiting for courier pickup'
         WHEN f.stage = 'pending' THEN 'Not shipped yet'
         WHEN f.stage = 'in_transit' THEN 'In transit for over 8 days'
         ELSE 'Flagged as delayed by Unitee'
@@ -340,7 +345,8 @@ export const VIEW_STATEMENTS = [
     order_cost * CASE WHEN cost_sum > 0 THEN COALESCE(unit_cost, 0) * units / cost_sum ELSE units / units_sum END AS cost
   FROM keyed`,
   `CREATE INDEX product_lines_date_idx ON product_lines (order_date)`,
-  `CREATE INDEX product_lines_key_idx ON product_lines (product_key)`
+  `CREATE INDEX product_lines_key_idx ON product_lines (product_key)`,
+  `CREATE INDEX product_lines_order_idx ON product_lines (order_id)`
 ];
 
 /** Rebuild the saved copies the pages read. Called after every sync. */

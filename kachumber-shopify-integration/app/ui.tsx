@@ -39,7 +39,7 @@ export function withParams(path: string, params: Params, changes: Params) {
   return qs ? `${path}?${qs}` : path;
 }
 
-export function RangeTabs({ path, params, current, fallback, options = ["7d", "30d", "90d", "all"] }: { path: string; params: Params; current: string; fallback: string; options?: string[] }) {
+export function RangeTabs({ path, params, current, fallback, options = ["today", "7d", "30d", "90d", "all"] }: { path: string; params: Params; current: string; fallback: string; options?: string[] }) {
   return <nav className="ranges" aria-label="Date range">
     {options.map((key) => <a key={key} href={withParams(path, params, { range: key === fallback ? undefined : key })} aria-current={key === current ? "page" : undefined}>{RANGES[key].label}</a>)}
   </nav>;

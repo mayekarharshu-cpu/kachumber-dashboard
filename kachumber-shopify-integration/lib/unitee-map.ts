@@ -29,6 +29,8 @@ export type UniteeOrderRow = {
   items: UniteeItem[];
   units: number;
   pickup_pending_reason: string | null;
+  /** Unitee's deadline for the courier to pick the parcel up (pending orders). */
+  pickup_deadline: string | null;
   shipping_failed_reason: string | null;
   shipping_attempts: number | null;
   updated_at: string | null;
@@ -201,6 +203,7 @@ export function mapOrder(o: Raw): UniteeOrderRow | null {
     items,
     units: items.reduce((s: number, i: { units: number }) => s + i.units, 0),
     pickup_pending_reason: str(o.pickup_pending_reason),
+    pickup_deadline: toIso(o.pickup_pending_deadline),
     shipping_failed_reason: str(o.shippingFailedReason),
     shipping_attempts: num(o.shippingAttemptedCount),
     updated_at: toIso(o.updatedAt)

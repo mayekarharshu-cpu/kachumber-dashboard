@@ -28,6 +28,9 @@ const STEPS: Step[] = [
 ];
 
 const LOCK_SECONDS = 75; // longer than one run (maxDuration 60s)
+// Time kept back at the end of a run for rebuilding the saved copies the pages read. Without
+// it a slow run used its whole budget, the server stopped it at 60 s, and pages showed old data.
+const REFRESH_RESERVE_MS = 12_000;
 
 /** Only one sync at a time (timer, dashboard auto-sync and the button can overlap). */
 async function takeLock() {
@@ -53,7 +56,7 @@ export async function runSync(budgetMs = 50_000) {
   await ensureSchema();
   if (!(await takeLock())) return { ok: true, more: false, busy: true, results: {} as Record<string, StepResult> };
   try {
-    const deadline = Date.now() + budgetMs;
+    const deadline = Date.now() + budgetMs - REFRESH_RESERVE_MS;
     const results: Record<string, StepResult> = {};
     for (const step of STEPS) {
       if (deadline - Date.now() < 7_000) { results[step.name] = { ok: true, complete: false, detail: "skipped: out of time" }; continue; }

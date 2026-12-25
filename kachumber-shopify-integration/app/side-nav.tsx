@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 const ITEMS = [
   { href: "/", label: "Overview", icon: "M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" },
   { href: "/orders", label: "Orders", icon: "M4 7h16l-1.5 13h-13zM8 7a4 4 0 0 1 8 0" },
+  { href: "/pickup", label: "Pickup pending", icon: "M3 7h11v10H3zM14 10h4l3 3v4h-7M6.5 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM17.5 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" },
   { href: "/products", label: "Products", icon: "M8 3 3 6l2 4 2-1v12h10V9l2 1 2-4-5-3a3 3 0 0 1-6 0z" },
   { href: "/operations", label: "Operations", icon: "M12 3 2 8l10 5 10-5zM2 13l10 5 10-5M2 18l10 5 10-5" },
   { href: "/tickets", label: "Tickets", icon: "M4 5h16v4a3 3 0 0 0 0 6v4H4v-4a3 3 0 0 0 0-6zM13 5v14" },

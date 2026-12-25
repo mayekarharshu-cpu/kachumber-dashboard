@@ -51,6 +51,12 @@ export default async function SyncPage() {
       {latest.map((s) => <tr key={s.source}><td>{NAMES[s.source] ?? s.source}</td><td>{when(s.finished_at)}</td><td className="wrap">{result(s)}</td></tr>)}
       {!latest.length && <tr><td colSpan={3}>Never synced.</td></tr>}
     </tbody></table></div>
+    {(() => {
+      // The pages read a saved copy rebuilt at the end of each sync; say so when it lags behind.
+      const lastRun = latest.reduce<string | null>((m, s) => (s.ok && (!m || s.finished_at > m) ? s.finished_at : m), null);
+      const stale = facts && lastRun && new Date(lastRun).getTime() - new Date(facts.at).getTime() > 5 * 60_000;
+      return stale ? <p className="notice">The pages still show figures from {when(facts!.at)}, older than the last sync ({when(lastRun)}). They catch up at the end of the next sync: click the bar at the top.</p> : null;
+    })()}
     <p className="muted">Full pass over all Unitee orders last completed: {sweep ? when(sweep.at) : "not yet"}. Dashboard figures last rebuilt: {facts ? when(facts.at) : "not yet"}.</p>
 
     <section className="section">
@@ -66,8 +72,8 @@ export default async function SyncPage() {
     <section className="section">
       <h2>How syncing works</h2>
       <ul className="plain">
-        <li><b>Every 30 minutes</b> a GitHub timer runs the sync. If it fails, GitHub emails the repo owner.</li>
-        <li><b>When the dashboard is opened</b> and the data is over 10 minutes old, it syncs by itself.</li>
+        <li><b>Every 30 minutes</b> a GitHub job runs the sync. GitHub starts scheduled jobs late or skips them, so each job keeps syncing every 30 minutes for almost 6 hours and the next one takes over. If a sync fails, GitHub emails the repo owner.</li>
+        <li><b>When the dashboard is opened</b> and the data is over 45 minutes old, it syncs by itself.</li>
         <li><b>Every day at 03:00 IST</b> Vercel runs it as a backup, and the full re-read of every Unitee order happens about once a day.</li>
         <li>Unitee has no official API: the sync signs in as the Kachumber account and only reads. If Unitee changes its website, errors show up here.</li>
       </ul>
