@@ -50,6 +50,7 @@ export default async function Overview({ searchParams = {} }: { searchParams?: P
   let prev: Prev | null = null;
   let openTickets = 0;
   let pickup = { total: 0, overdue: 0 };
+  let newReturns = 0;
   let error = "";
   try {
     const [k, p, t, pk] = await Promise.all([
@@ -61,6 +62,7 @@ export default async function Overview({ searchParams = {} }: { searchParams?: P
         FROM order_facts WHERE stage = 'pending'`)
     ]);
     kpi = k.rows[0] ?? null; prev = p.rows[0] ?? null; openTickets = n(t.rows[0]?.c);
+    newReturns = n((await query<{ c: number }>("SELECT COUNT(*)::int AS c FROM return_requests WHERE status = 'requested'")).rows[0]?.c);
     pickup = { total: n(pk.rows[0]?.total), overdue: n(pk.rows[0]?.overdue) };
   } catch (e) { error = errText(e); }
 
@@ -93,6 +95,7 @@ export default async function Overview({ searchParams = {} }: { searchParams?: P
     { label: "Lost by courier", count: n(kpi?.lost), href: orders("lost"), urgent: true },
     { label: pickup.overdue ? `Pickup pending · ${pickup.overdue} past deadline` : "Pickup pending (all dates)", count: pickup.total, href: "/pickup", urgent: pickup.overdue > 0 },
     { label: "Not in Unitee yet", count: n(kpi?.not_in_unitee), href: orders("not_in_unitee"), urgent: false },
+    { label: "Exchange / return requests to review", count: newReturns, href: "/returns", urgent: true },
     { label: "Open Unitee tickets", count: openTickets, href: "/tickets", urgent: false }
   ];
 

@@ -241,3 +241,19 @@ table.pinFirst th:first-child, table.pinFirst td:first-child { position: sticky;
 
 /* Long IDs: tabular digits so they line up and are easy to read out. */
 .mono { font-variant-numeric: tabular-nums; letter-spacing: .01em; white-space: nowrap; }
+
+/* Exchange & return requests */
+.returnGap { margin-top: 20px; }
+.returnForm .field { flex: 1 1 170px; }
+.returnForm input { width: 100%; min-width: 0; }
+.returnItems { display: grid; gap: 16px; }
+.returnItems > div { display: grid; grid-template-columns: 64px 1fr; gap: 16px; align-items: center; font-size: 14px; line-height: 1.5; }
+.returnItems img { width: 64px; height: 76px; object-fit: contain; background: #f4f4f1; border-radius: 8px; }
+.returnPhotos { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.returnPhotos img { width: 110px; height: 110px; object-fit: cover; border-radius: 10px; display: block; }
+.returnHistory { list-style: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.5; }
+.returnHistory li { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.returnStep { display: grid; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+.returnStep input, .returnStep select { width: 100%; min-width: 0; }
+.returnStep button.quiet { background: #fff; color: #8f1d1d; border: 1px solid #d9b3b3; }
+.returnAddress { font-style: normal; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }

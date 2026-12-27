@@ -9,6 +9,7 @@ const ITEMS = [
   { href: "/products", label: "Products", icon: "M8 3 3 6l2 4 2-1v12h10V9l2 1 2-4-5-3a3 3 0 0 1-6 0z" },
   { href: "/operations", label: "Operations", icon: "M12 3 2 8l10 5 10-5zM2 13l10 5 10-5M2 18l10 5 10-5" },
   { href: "/tickets", label: "Tickets", icon: "M4 5h16v4a3 3 0 0 0 0 6v4H4v-4a3 3 0 0 0 0-6zM13 5v14" },
+  { href: "/returns", label: "Returns", icon: "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-4" },
   { href: "/finance", label: "Finance", icon: "M4 20V10M10 20V4M16 20v-7M22 20H2" },
   { href: "/sync", label: "Sync status", icon: "M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4" }
 ];

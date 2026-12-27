@@ -9,6 +9,7 @@ Official Shopify guidance: https://shopify.dev/docs/apps/build/authentication-au
 1. In Shopify Dev Dashboard, open the Kachumber Dashboard app.
 2. In the app version's API access scopes, keep only what the first dashboard needs:
    `read_orders`
+   (The exchange and returns portal needs two more: see `README_RETURNS.md`.)
    Add `read_products` / `read_fulfillments` later only if those features are implemented.
 3. Release the version and install the app on the Kachumber store using the Dev Dashboard install flow.
 4. Confirm the app is installed on `bcvcn0-x5.myshopify.com`.
