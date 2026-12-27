@@ -68,6 +68,79 @@ export const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS shopify_orders_number_idx ON shopify_orders (order_number)`,
   `ALTER TABLE shopify_orders ADD COLUMN IF NOT EXISTS line_items JSONB`,
 
+  // Exchange & returns portal (lib/returns.ts). Customer contact details are never saved here:
+  // the admin page reads them from Shopify when it is opened.
+  `CREATE TABLE IF NOT EXISTS return_requests (
+    id BIGSERIAL PRIMARY KEY,
+    ref TEXT NOT NULL UNIQUE,
+    order_id TEXT NOT NULL,
+    order_name TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('exchange', 'return')),
+    status TEXT NOT NULL DEFAULT 'requested',
+    is_cod BOOLEAN NOT NULL DEFAULT FALSE,
+    note TEXT,
+    delivered_at TIMESTAMPTZ,
+    charge NUMERIC(12,2) NOT NULL DEFAULT 0,
+    charge_status TEXT NOT NULL DEFAULT 'none',
+    payment_link TEXT,
+    credit_estimate NUMERIC(12,2),
+    credit_issued NUMERIC(12,2),
+    credit_reference TEXT,
+    pickup_date DATE,
+    pickup_details TEXT,
+    replacement_ref TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS return_requests_order_idx ON return_requests (order_id)`,
+  `CREATE INDEX IF NOT EXISTS return_requests_status_idx ON return_requests (status, created_at)`,
+  // One row per piece. "active" is cleared when a request is rejected or cancelled.
+  `CREATE TABLE IF NOT EXISTS return_items (
+    id BIGSERIAL PRIMARY KEY,
+    request_id BIGINT NOT NULL REFERENCES return_requests(id) ON DELETE CASCADE,
+    line_item_id TEXT NOT NULL,
+    unit INTEGER NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    title TEXT NOT NULL,
+    variant_title TEXT,
+    variant_id TEXT,
+    sku TEXT,
+    image_url TEXT,
+    price NUMERIC(12,2) NOT NULL,
+    reason TEXT NOT NULL,
+    new_variant_id TEXT,
+    new_variant_title TEXT
+  )`,
+  // The same piece can't be in two open requests, even if both are sent at once.
+  `CREATE UNIQUE INDEX IF NOT EXISTS return_items_one_open_idx ON return_items (line_item_id, unit) WHERE active`,
+  `CREATE INDEX IF NOT EXISTS return_items_request_idx ON return_items (request_id)`,
+  `CREATE TABLE IF NOT EXISTS return_photos (
+    id BIGSERIAL PRIMARY KEY,
+    request_id BIGINT NOT NULL REFERENCES return_requests(id) ON DELETE CASCADE,
+    mime TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS return_photos_request_idx ON return_photos (request_id)`,
+  `CREATE TABLE IF NOT EXISTS return_events (
+    id BIGSERIAL PRIMARY KEY,
+    request_id BIGINT NOT NULL REFERENCES return_requests(id) ON DELETE CASCADE,
+    at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    status TEXT NOT NULL,
+    message TEXT,
+    internal_note TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS return_events_request_idx ON return_events (request_id)`,
+  // Sign-in tries on the portal, for the limits. Keys are hashed.
+  `CREATE TABLE IF NOT EXISTS return_attempts (
+    id BIGSERIAL PRIMARY KEY,
+    order_key TEXT NOT NULL,
+    contact_key TEXT NOT NULL,
+    failed BOOLEAN NOT NULL DEFAULT TRUE,
+    at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS return_attempts_at_idx ON return_attempts (at)`,
+
   `CREATE TABLE IF NOT EXISTS unitee_tokens (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL,
@@ -158,7 +231,7 @@ export const SCHEMA_STATEMENTS = [
 
 // Bump SCHEMA_VERSION on any change below. Until then a cold start costs one
 // query instead of ~30 (each a round trip to the database).
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 // Bump when the views below change; they are then dropped and recreated once.
 export const VIEW_VERSION = 8;
 export const VIEW_STATEMENTS = [

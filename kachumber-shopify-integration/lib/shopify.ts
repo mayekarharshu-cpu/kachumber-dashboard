@@ -63,6 +63,33 @@ export async function getShopifyToken() {
   return payload.access_token as string;
 }
 
+/** One Admin API call. Throws on any error, including a field the app isn't allowed to read. */
+export async function shopifyGraphql<T = any>(gql: string, variables: Record<string, unknown> = {}): Promise<T> {
+  const shop = required("SHOPIFY_STORE_DOMAIN");
+  const version = process.env.SHOPIFY_API_VERSION || "2026-10";
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(`https://${shop}/admin/api/${version}/graphql.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": await getShopifyToken() },
+      body: JSON.stringify({ query: gql, variables }),
+      cache: "no-store"
+    });
+    const result: any = await response.json().catch(() => ({}));
+    const codes: string[] = (result.errors && Array.isArray(result.errors) ? result.errors : []).map((e: any) => e?.extensions?.code);
+    if (attempt < 1 && codes.includes("THROTTLED")) { await sleep(2_000); continue; }
+    // The saved token may predate a permission that was just added: get a new one and ask again.
+    if (attempt < 1 && (response.status === 401 || codes.includes("ACCESS_DENIED"))) {
+      await query("DELETE FROM shopify_tokens WHERE shop_domain = $1", [shop]);
+      continue;
+    }
+    if (!response.ok || result.errors) {
+      const why = Array.isArray(result.errors) ? result.errors.map((e: any) => e?.message).join("; ") : `status ${response.status}`;
+      throw new Error(`Shopify request failed: ${why}`);
+    }
+    return result.data as T;
+  }
+}
+
 const ORDER_COLUMNS: Record<string, string> = {
   shopify_order_id: "text", order_number: "text", order_name: "text", created_at: "timestamptz",
   updated_at: "timestamptz", cancelled_at: "timestamptz", financial_status: "text", fulfillment_status: "text",
