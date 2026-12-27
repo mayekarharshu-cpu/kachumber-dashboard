@@ -7,8 +7,8 @@ import { shopifyGraphql } from "./shopify";
 export type ReturnType_ = "exchange" | "return";
 export type Settings = { windowHours: number; exchangeCharge: number; returnDeductionPrepaid: number; returnDeductionCod: number; whatsapp: string };
 
-/** Defaults follow the refund policy linked in the store's footer (Dec 2026). Editable on the Returns page. */
-export const DEFAULT_SETTINGS: Settings = { windowHours: 48, exchangeCharge: 120, returnDeductionPrepaid: 120, returnDeductionCod: 220, whatsapp: "918989682795" };
+/** Rules confirmed Dec 2026: 48 hours, ₹120 per item either way. Editable on the Returns page. */
+export const DEFAULT_SETTINGS: Settings = { windowHours: 48, exchangeCharge: 120, returnDeductionPrepaid: 120, returnDeductionCod: 120, whatsapp: "918989682795" };
 export async function getSettings(): Promise<Settings> {
   return { ...DEFAULT_SETTINGS, ...(await getState<Partial<Settings>>("returns_settings") ?? {}) };
 }

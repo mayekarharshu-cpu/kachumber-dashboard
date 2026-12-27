@@ -23,7 +23,7 @@ If the store already had a proxy for this app, check the path in Shopify admin >
 ## Rules
 
 Set at the bottom of the Returns page. Starting values: requests open for 48 hours after delivery, ₹120 per
-exchanged item, store credit less ₹120 (prepaid) or ₹220 (COD) per item. Damaged or wrong items are free.
+exchanged item, store credit less ₹120 per item (prepaid and COD). Damaged or wrong items are free.
 Exchanges are for the same product at the same price. Keep the store's refund policy the same as these.
 
 ## Each request
