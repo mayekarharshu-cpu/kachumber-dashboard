@@ -104,9 +104,7 @@ async function makeCreative({
   const margin = width * 0.085;
   ctx.fillStyle = ink;
   ctx.font = `800 ${width * 0.032}px Arial, sans-serif`;
-  ctx.letterSpacing = "0.16em";
   ctx.fillText("KACHUMBER", margin, height * 0.09);
-  ctx.letterSpacing = "0px";
 
   const image = await imageFrom(product.url);
   const imageBox = layout === "Split editorial"
