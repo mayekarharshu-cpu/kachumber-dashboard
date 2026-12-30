@@ -241,3 +241,58 @@ table.pinFirst th:first-child, table.pinFirst td:first-child { position: sticky;
 
 /* Long IDs: tabular digits so they line up and are easy to read out. */
 .mono { font-variant-numeric: tabular-nums; letter-spacing: .01em; white-space: nowrap; }
+
+
+/* ---------- ad creative maker ---------- */
+.adMaker { margin-top: 30px; }
+.adIntro { min-height: 250px; padding: 34px 38px; border-radius: 18px; background: #171612; color: #fff; display: flex; align-items: center; justify-content: space-between; overflow: hidden; }
+.adEyebrow { display: inline-block; color: #a8a69f; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+.adIntro h2 { margin: 16px 0 12px; font-size: clamp(34px, 5vw, 62px); font-weight: 900; line-height: .92; letter-spacing: -.055em; text-transform: uppercase; }
+.adIntro p { max-width: 480px; margin: 0; color: #c3c1ba; font-size: 14px; line-height: 1.6; }
+.adMark { width: 140px; height: 140px; border: 1px solid rgba(255,255,255,.28); border-radius: 50%; display: grid; place-content: center; color: #171612; background: #e9e2d7; font-size: 33px; line-height: .85; font-weight: 900; letter-spacing: -.08em; text-align: center; transform: rotate(12deg); flex: none; }
+.adBuilder { display: grid; grid-template-columns: minmax(320px, .84fr) minmax(0, 1.16fr); gap: 18px; margin-top: 18px; align-items: start; }
+.adForm, .adPreview { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; min-width: 0; }
+.adStep { display: flex; align-items: center; gap: 12px; margin: 2px 0 16px; }
+.adStep:not(:first-child) { margin-top: 26px; }
+.adStep > span { display: grid; place-items: center; width: 30px; height: 30px; background: #171612; color: #fff; border-radius: 50%; font-size: 10px; font-weight: 800; }
+.adStep h3 { margin: 0; font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: -.01em; }
+.adUpload { display: grid; gap: 7px; margin-top: 9px; padding: 14px; border: 1px dashed #b9b8b1; border-radius: 12px; background: #fbfaf7; cursor: pointer; }
+.adUpload:hover { border-color: #171612; background: #f7f5f0; }
+.adUploadTitle { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 800; }
+.adUploadTitle b { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .07em; }
+.adUploadHint { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.adUpload input { max-width: 100%; font-size: 12px; }
+.adFileName { font-size: 11px; font-weight: 700; overflow-wrap: anywhere; }
+.adField { display: grid; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+.adField input, .adField select { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid #d6d6d2; border-radius: 9px; background: #fff; color: var(--ink); font: 500 14px var(--font-sans), "Segoe UI", Arial, sans-serif; text-transform: none; letter-spacing: 0; }
+.adField input:focus, .adField select:focus { outline: 2px solid #171612; outline-offset: 1px; }
+.adFieldRow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.adGenerate { width: 100%; min-height: 50px; display: flex; align-items: center; justify-content: space-between; margin-top: 22px; padding: 12px 16px; border-radius: 10px; text-align: left; font-size: 14px; }
+.adGenerate span { font-size: 18px; }
+.adPrivacy { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.adError { margin: 14px 0 0; color: #9c2525; font-size: 13px; font-weight: 700; }
+.adPreview { position: sticky; top: 20px; }
+.adPreviewHead { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 18px; }
+.adPreviewHead h3 { margin: 5px 0 0; font-size: 19px; font-weight: 800; }
+.adDownload { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; border-radius: 8px; background: #171612; color: #fff; font-size: 11px; font-weight: 800; text-decoration: none; white-space: nowrap; }
+.adDownload:hover { opacity: .82; }
+.adCanvas { position: relative; overflow: hidden; width: min(100%, 540px); margin: 0 auto; aspect-ratio: 1; background: #f4f0e9; border-radius: 8px; color: #171612; }
+.adCanvas.portrait { aspect-ratio: 4 / 5; }
+.adCanvas.story { aspect-ratio: 9 / 16; }
+.adCanvas > img { position: absolute; width: 50%; height: 51%; object-fit: contain; right: 7%; top: 19%; }
+.adCanvasBrand { position: absolute; left: 8%; top: 8%; font-size: clamp(8px, 1.5vw, 13px); font-weight: 900; letter-spacing: .15em; }
+.adCanvasCopy { position: absolute; left: 8%; right: 8%; bottom: 10%; display: grid; gap: 7px; max-width: 68%; }
+.adCanvasCopy b { font-size: clamp(17px, 3vw, 31px); line-height: .98; letter-spacing: -.04em; text-transform: uppercase; }
+.adCanvasCopy span { color: #6b6b6b; font-size: clamp(8px, 1.3vw, 12px); line-height: 1.4; }
+.adCanvasCopy strong { font-size: clamp(12px, 2vw, 20px); }
+.adPlaceholder { position: absolute; width: 48%; height: 48%; right: 8%; top: 19%; display: grid; align-content: center; justify-items: center; gap: 8px; border: 1px dashed rgba(23,22,18,.25); color: rgba(23,22,18,.55); }
+.adPlaceholder > span { font-size: 30px; }
+.adPlaceholder b { text-align: center; font-size: 12px; letter-spacing: .12em; }
+.adPlaceholder small { font-size: 9px; text-align: center; }
+.adResult { display: block; width: min(100%, 540px); height: auto; max-height: 74vh; object-fit: contain; margin: 0 auto; border-radius: 8px; background: #f4f0e9; }
+.adResult.portrait { width: min(100%, 432px); }
+.adResult.story { width: min(100%, 304px); }
+.adNotes { display: flex; align-items: center; gap: 8px; margin-top: 15px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.adNoteDot { width: 7px; height: 7px; border-radius: 50%; background: #4b8f58; flex: none; }
+@media (max-width: 980px) { .adBuilder { grid-template-columns: 1fr; } .adPreview { position: static; } }
+@media (max-width: 560px) { .adIntro { min-height: 210px; padding: 25px 22px; } .adMark { width: 70px; height: 70px; font-size: 19px; } .adIntro p { max-width: 290px; font-size: 12px; } .adForm, .adPreview { padding: 18px; } .adFieldRow { grid-template-columns: 1fr; gap: 0; } .adCanvasCopy { max-width: 74%; } .adPlaceholder small { display: none; } }
